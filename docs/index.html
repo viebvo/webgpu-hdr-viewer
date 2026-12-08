@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU HDR Viewer – getting started</title>
+<meta name="description" content="True-HDR 360° panoramas in the browser: viewer and converter. See it in action and set it up in three steps.">
+<style>
+  body { margin: 0; background: #141416; color: #d8d8d8; font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 36px 20px 60px; }
+  h1 { font-weight: 300; font-size: clamp(28px, 6vw, 42px); line-height: 1.2; color: #fff; margin: 0 0 6px; text-wrap: balance; }
+  h2 { font-weight: 400; color: #fff; margin: 42px 0 10px; font-size: 22px; }
+  a { color: #e0b43a; }
+  .sub { color: #a8a8a8; margin: 0 0 24px; }
+  .hero { display: block; position: relative; margin: 0 0 14px; }
+  .hero img { display: block; width: 100%; height: auto; border-radius: 8px; }
+  .hero span { position: absolute; left: 0; right: 0; bottom: 0; padding: 36px 16px 12px; color: #fff; font-size: 19px;
+    background: linear-gradient(transparent, rgba(0,0,0,.78)); border-radius: 0 0 8px 8px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 8px; }
+  .buttons a { border: 1px solid #e0b43a; border-radius: 30px; padding: 9px 20px; text-decoration: none; }
+  .buttons a.main, .buttons a:hover { background: #e0b43a; color: #000; }
+  li { margin-bottom: 10px; }
+  code, pre { background: #222226; border-radius: 5px; font-size: 14px; }
+  code { padding: 1px 5px; }
+  pre { padding: 12px 14px; overflow-x: auto; }
+  small { color: #8a8a8a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>WebGPU HDR Viewer</h1>
+  <p class="sub">True-HDR 360° panoramas in the browser – windows, skies and lamps really shine.</p>
+
+  <a class="hero" href="https://dativ.at/hdr/reel/">
+    <picture><source srcset="showreel.avif" type="image/avif"><img src="showreel.jpg" width="1396" height="540" alt="Views from the showreel"></picture>
+    <span>&#9654;&nbsp; See it in action: play the showreel</span>
+  </a>
+  <div class="buttons">
+    <a class="main" href="https://dativ.at/hdr/reel/">Showreel</a>
+    <a class="main" href="https://dativ.at/hdr/">Gallery on dativ.at</a>
+    <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">Download converter</a>
+    <a href="https://github.com/viebvo/webgpu-hdr-viewer">Source on GitHub</a>
+  </div>
+
+  <h2>Set it up in three steps</h2>
+  <ol>
+    <li><b>Get the converter</b> from the <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">latest release</a>
+      (Windows, macOS, Linux; no installation). The programs are not code-signed: on Windows choose <i>More info → Run anyway</i>,
+      on macOS <i>System Settings → Privacy &amp; Security → Open Anyway</i>.</li>
+    <li><b>Drop</b> your <code>.hdr</code> or <code>.exr</code> panoramas into the window. Each becomes a folder with the web files
+      and a <code>view.html</code> that opens with a double click.</li>
+    <li><b>Publish</b>: copy <code>viewer.html</code> and the folders to any web space with https and link to them:
+<pre>&lt;site&gt;/viewer.html
+&lt;site&gt;/panos/&lt;name&gt;/pano.json, base.webp, gain.webp
+
+viewer.html?src=panos/&lt;name&gt;/pano.json</pre></li>
+  </ol>
+
+  <h2>To see HDR</h2>
+  <p>An HDR display, HDR switched on in the operating system, and Chrome, Edge or Brave. Everything else gets a good
+    standard-range view. <a href="https://dativ.at/hdr/hdrtest.html">Quick check for your screen</a>.</p>
+
+  <h2>Just look at an HDR file</h2>
+  <p><a href="viewer.html">Open the viewer</a> and drop a <code>.hdr</code> onto it. Nothing is uploaded; the file stays on your computer.</p>
+
+  <h2>More</h2>
+  <p><a href="https://github.com/viebvo/webgpu-hdr-viewer/blob/main/QUICKSTART.md">Quickstart and troubleshooting</a> ·
+    <a href="https://github.com/viebvo/webgpu-hdr-viewer/blob/main/REFERENCE.md">Reference</a></p>
+
+  <p><small>Concept and panoramas: Bernhard Vogl · Implementation: Claude (Anthropic). Code under the MIT licence;
+    the photographs are © Bernhard Vogl.</small></p>
+</main>
+</body>
+</html>

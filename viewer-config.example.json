@@ -1,0 +1,5 @@
+{
+  "_comment": "Copy to viewer-config.json next to viewer.html. Without that file the viewer shows no credit line and may be embedded in other sites.",
+  "credit": { "text": "© Your Name · example.com", "url": "https://example.com/" },
+  "frameProtection": { "enabled": false, "siteName": "example.com" }
+}

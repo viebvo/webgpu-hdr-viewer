@@ -1,0 +1,3 @@
+# only for upload.py / studio.py (SFTP upload to your web server)
+-r requirements.txt
+paramiko>=3.0

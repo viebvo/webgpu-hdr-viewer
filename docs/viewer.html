@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDR Pano Viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd;
+    font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none; cursor: grab; }
+  canvas.drag { cursor: grabbing; }
+  #ui { position: fixed; left: 12px; bottom: 12px; width: 330px; max-width: calc(100vw - 48px);
+    background: rgba(0,0,0,.6); backdrop-filter: blur(6px); padding: 10px 12px; border-radius: 8px;
+    display: flex; flex-direction: column; gap: 6px; transition: opacity .3s; }
+  #ui.hidden { opacity: 0; pointer-events: none; }
+  .r { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .r label { width: 64px; color: #999; }
+  .r input[type=range] { flex: 1; min-width: 0; }
+  .r output { width: 44px; text-align: right; font-variant-numeric: tabular-nums; cursor: text;
+    border-bottom: 1px dotted #555; touch-action: manipulation; user-select: none; }
+  .r input.numedit { width: 44px; box-sizing: border-box; text-align: right; font: inherit; color: #fff;
+    background: #111; border: 1px solid #c9a227; border-radius: 3px; padding: 0 3px;
+    font-variant-numeric: tabular-nums; }
+  button { background: #222; color: #ddd; border: 1px solid #444; border-radius: 5px;
+    padding: 3px 8px; cursor: pointer; font: inherit; }
+  button:hover { border-color: #888; }
+  button.on { background: #c9a227; color: #000; border-color: #c9a227; }
+  button[hidden] { display: none; }
+  .r:has(> #btnSaveView[hidden]) { display: none; }   /* no empty row when the start-view button is not available */
+  #ab { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 12px;
+    border-radius: 6px; background: rgba(0,0,0,.6); font-weight: 600; letter-spacing: .02em; display: none; }
+  #ab.show { display: block; }
+  #info { color: #888; font-size: 12px; white-space: pre-line; }
+  #drop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 8px; color: #888; font-size: 15px; pointer-events: none; text-align: center; padding: 16px; }
+  #drop b { color: #ddd; font-size: 20px; }
+  #drop.over { background: rgba(201,162,39,.12); outline: 3px dashed #c9a227; outline-offset: -12px; }
+  #drop.gone { display: none; }
+  .vf { color: #999; white-space: nowrap; }
+  .vf output { width: 46px; color: #ddd; }
+  #help { color: #666; font-size: 11px; }
+  /* loading screen: shown at once when the page is opened with ?src=… */
+  #loading { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 16px;
+    background: rgba(0,0,0,.85); transition: opacity .45s; }
+  .loading-src #loading { display: flex; }
+  .loading-src #drop { display: none; }
+  .loading-src #ui, .loading-src #ab { visibility: hidden; }
+  .online-pano #btnOpen { display: none; }
+  #credit { display: none; position: fixed; right: 10px; bottom: 8px; font-size: 11px; color: #777;
+    text-decoration: none; text-shadow: 0 0 4px #000; }
+  #credit:hover { color: #ccc; }
+  .online-pano.has-credit #credit { display: block; }
+  .loading-src #credit { visibility: hidden; }
+  @media (max-width: 640px) { #credit { bottom: auto; top: 8px; } }
+  /* fold tab: small triangle above the panel's top-left corner; folded = only the tab remains */
+  #btnFold { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; padding: 3px 16px 4px;
+    background: rgba(0,0,0,.6); backdrop-filter: blur(6px); border: none; border-radius: 6px;
+    color: #bbb; font-size: 16px; line-height: 20px; }
+  #btnFold:hover { color: #fff; background: rgba(0,0,0,.8); }
+  #ui.folded { background: none; backdrop-filter: none; padding: 0; width: auto; gap: 0; }
+  #ui.folded > :not(#btnFold) { display: none; }
+  #ui.folded #btnFold { position: static; margin: 0; }
+  #loading.fade { opacity: 0; pointer-events: none; }
+  #lspin { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #333; border-top-color: #c9a227;
+    animation: lspin 0.9s linear infinite; }
+  #loading.err #lspin { display: none; }
+  #lbar { width: min(260px, 70vw); height: 4px; background: #2a2a2a; border-radius: 2px; overflow: hidden; }
+  #loading.err #lbar { display: none; }
+  #lfill { height: 100%; width: 0; background: #c9a227; transition: width .25s; }
+  #lbar.indet #lfill { width: 35%; animation: lslide 1.2s ease-in-out infinite; }
+  #ltext { color: #ddd; font-size: 16px; }
+  #loading.err #ltext { color: #e8a0a0; }
+  #lsub { color: #888; font-size: 12px; min-height: 1.4em; max-width: 480px; }
+  @keyframes lspin { to { transform: rotate(360deg); } }
+  @keyframes lslide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { #lspin, #lbar.indet #lfill { animation: none; } }
+</style>
+<script>
+(function () {
+  var c = document.documentElement.classList;
+  if (new URLSearchParams(location.search).has('src')) {
+    c.add('loading-src');
+    // online visitors only look at a panorama: no "Open…" button there (kept for local use / the studio preview)
+    if (!/^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname) && !/\.localhost$/.test(location.hostname)) c.add('online-pano');
+  }
+})();
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ab"></div>
+<div id="drop"><b>Drop a panorama here</b>
+  <span id="dropSub">.hdr file · or a web package (folder with pano.json, base.webp, gain.webp)<br>
+  drop both to compare original (A) and web version (B)</span></div>
+<div id="loading" role="status" aria-live="polite">
+  <div id="lspin"></div>
+  <div id="ltext">Loading panorama…</div>
+  <div id="lbar" class="indet"><div id="lfill"></div></div>
+  <div id="lsub">large HDR image – this can take a moment on slow connections</div>
+</div>
+<a id="credit" target="_blank" rel="noopener"></a>   <!-- text / link come from viewer-config.json (see below) -->
+<div id="ui">
+  <button id="btnFold" title="Collapse panel" aria-label="Collapse panel" aria-expanded="true">▾</button>
+  <div class="r"><button id="btnOpen">Open…</button><button id="btnMode" class="on">HDR</button>
+    <button id="btnAuto">Auto EV</button><button id="btnAB" hidden>A/B</button><button id="btnFull">⛶</button>
+    <button id="btnResetView" title="Back to the start view stored in pano.json (or straight ahead)">Reset view</button></div>
+  <div class="r"><label for="ev">Exposure</label><input id="ev" type="range" min="-10" max="10" step="0.1" value="0"><output id="evOut" title="Double-click to type a value">0.0</output></div>
+  <div class="r"><label for="peak">Peak</label><input id="peak" type="range" min="1" max="16" step="0.5" value="12"><output id="peakOut" title="Double-click to type a value">12×</output></div>
+  <div class="r"><label>View</label>
+    <span class="vf"><span id="lblYaw">yaw</span> <output id="yawOut" title="Double-click to type a value (degrees; flat: percent)">0.0°</output></span>
+    <span class="vf"><span id="lblPitch">tilt</span> <output id="pitchOut" title="Double-click to type a value (degrees, up = positive; flat: percent)">0.0°</output></span>
+    <span class="vf"><span id="lblFov">fov</span> <output id="fovOut" title="Double-click to type a value (degrees; flat: zoom percent)">90.0°</output></span></div>
+  <div class="r"><button id="btnSaveView" hidden title="Write the current view and exposure into pano.json as the start settings">Save start view</button></div>
+  <div id="info">Starting…</div>
+  <div id="help">drag: look · wheel: zoom · dbl-click/F: fullscreen · H: hide panel · B: A/B · +/−: exposure ±1 stop</div>
+</div>
+<input id="file" type="file" accept=".hdr,.pic,.json,.webp" multiple hidden>
+
+<script type="module">
+// ---------------------------------------------------------------------------
+// Radiance .hdr (RGBE) decoder -> raw RGBE bytes (decoded to float on the GPU)
+// BEGIN decodeRGBE
+function decodeRGBE(buf) {
+  const d = new Uint8Array(buf);
+  let p = 0;
+  const readLine = () => {
+    let s = '';
+    while (p < d.length && d[p] !== 10) s += String.fromCharCode(d[p++]);
+    p++;
+    return s;
+  };
+  if (!readLine().startsWith('#?')) throw new Error('Not a Radiance .hdr file');
+  let format = '', exposure = 1;
+  for (;;) {
+    if (p >= d.length) throw new Error('Truncated header');
+    const l = readLine();
+    if (l === '') break;
+    if (l.startsWith('FORMAT=')) format = l.slice(7).trim();
+    else if (l.startsWith('EXPOSURE=')) exposure *= parseFloat(l.slice(9));
+  }
+  if (format && format !== '32-bit_rle_rgbe') throw new Error('Unsupported format: ' + format);
+  const res = readLine().trim();
+  const m = /^-Y\s+(\d+)\s+\+X\s+(\d+)$/.exec(res);
+  if (!m) throw new Error('Unsupported image orientation: ' + res);
+  const H = +m[1], W = +m[2];
+  const out = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const o = y * W * 4;
+    if (p + 4 > d.length) throw new Error(`Truncated data at line ${y}`);
+    const newRLE = W >= 8 && W <= 0x7fff && d[p] === 2 && d[p + 1] === 2 && !(d[p + 2] & 0x80);
+    if (newRLE) {
+      if (((d[p + 2] << 8) | d[p + 3]) !== W) throw new Error(`Bad scanline width at line ${y}`);
+      p += 4;
+      for (let c = 0; c < 4; c++) {
+        let x = 0;
+        while (x < W) {
+          let n = d[p++];
+          if (n > 128) {
+            n -= 128;
+            if (x + n > W) throw new Error(`Bad run at line ${y}`);
+            const v = d[p++];
+            for (let k = 0; k < n; k++) out[o + (x++) * 4 + c] = v;
+          } else {
+            if (n === 0 || x + n > W) throw new Error(`Bad dump at line ${y}`);
+            for (let k = 0; k < n; k++) out[o + (x++) * 4 + c] = d[p++];
+          }
+        }
+      }
+    } else {
+      // flat or old-style RLE scanline
+      let x = 0, shift = 0;
+      while (x < W) {
+        if (p + 4 > d.length) throw new Error(`Truncated data at line ${y}`);
+        const r = d[p], g = d[p + 1], b = d[p + 2], e = d[p + 3];
+        p += 4;
+        if (r === 1 && g === 1 && b === 1 && x > 0) {
+          const cnt = e << shift;
+          if (x + cnt > W) throw new Error(`Bad old-style run at line ${y}`);
+          for (let k = 0; k < cnt; k++, x++) out.copyWithin(o + x * 4, o + (x - 1) * 4, o + x * 4);
+          shift += 8;
+        } else {
+          out[o + x * 4] = r; out[o + x * 4 + 1] = g; out[o + x * 4 + 2] = b; out[o + x * 4 + 3] = e;
+          x++; shift = 0;
+        }
+      }
+    }
+  }
+  return { width: W, height: H, data: out, exposure };
+}
+
+// Subsampled statistics: max luminance and log-average (for auto exposure)
+function rgbeStats(img, step = 7) {
+  const { data } = img;
+  let max = 0, logSum = 0, n = 0;
+  for (let i = 0; i < data.length; i += 4 * step) {
+    const e = data[i + 3];
+    if (e === 0) continue;
+    const f = Math.pow(2, e - 136);
+    const L = (0.2126 * (data[i] + 0.5) + 0.7152 * (data[i + 1] + 0.5) + 0.0722 * (data[i + 2] + 0.5)) * f;
+    if (L > max) max = L;
+    logSum += Math.log2(Math.max(L, 1e-6)); n++;
+  }
+  const logAvg = n ? Math.pow(2, logSum / n) : 1;
+  return { max, logAvg, autoEV: Math.log2(0.18 / logAvg) };
+}
+// END decodeRGBE
+// ---------------------------------------------------------------------------
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('c'), infoEl = $('info'), dropEl = $('drop');
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('hdrpano.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('hdrpano.' + k, JSON.stringify(v)); } catch {} },
+};
+
+const S = { yaw: 0, pitch: 0, fov: 90, ev: 0, peak: store.get('peak', 12), hdr: true, active: 'A',
+  proj: 'sph', hspan: 2 * Math.PI, vspan: Math.PI, aspect: 2, projSet: false,   // picture type: sph | cyl | flat
+  zoom: 1, cx: 0.5, cy: 0.5 };                                                      // flat images: zoom (1 = fits) and centre
+// slots: A = original (.hdr), B = web package (gain map)
+const slots = { A: null, B: null };   // { tex, bind, w, h, name, autoEV, desc }
+const SLOT_LABEL = { A: 'A · Original (.hdr)', B: 'B · Web (gain map)' };
+let hdrOK = false, device, ctx, sampler, ubo, viewPipe, decodePipe, gainPipe, mipPipe;
+let statusLine = '', dirty = false;  // dirty = frame already scheduled
+
+const VS = /* wgsl */`
+struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+  var o: VO; o.p = vec4f(pos[i], 0, 1); o.uv = pos[i] * 0.5 + 0.5; return o;
+}`;
+
+const DECODE_WGSL = VS + /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<u32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let t = textureLoad(src, vec2i(pos.xy), 0);
+  if (t.a == 0u) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let c = (vec3f(t.rgb) + 0.5) * ldexp(1.0, i32(t.a) - 136);
+  return vec4f(min(c, vec3f(65000.0)), 1.0);
+}`;
+
+// gain map reconstruction: hdr = ((sdr + o) * 2^g - o) / 2^exposure
+const GAIN_WGSL = VS + /* wgsl */`
+struct G { a: vec4f, b: vec4f };   // a: gainMin, gainMax, gamma, offset   b: exposure
+@group(0) @binding(0) var baseT: texture_2d<f32>;
+@group(0) @binding(1) var gainT: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> g: G;
+fn dec(v: vec3f) -> vec3f {
+  return select(pow((v + 0.055) / 1.055, vec3f(2.4)), v / 12.92, v <= vec3f(0.04045));
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy);
+  let sdr = dec(textureLoad(baseT, p, 0).rgb);
+  let gn = textureLoad(gainT, p, 0).rgb;
+  let lg = g.a.x + pow(max(gn, vec3f(1e-6)), vec3f(g.a.z)) * (g.a.y - g.a.x);  // pow(0, y) is undefined in WGSL
+  let hdr = max((sdr + g.a.w) * exp2(lg) - g.a.w, vec3f(0.0)) * exp2(-g.b.x);
+  return vec4f(min(hdr, vec3f(65000.0)), 1.0);
+}`;
+
+const MIP_WGSL = VS + /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let dst = max(textureDimensions(src) / 2u, vec2u(1u));
+  return textureSampleLevel(src, smp, pos.xy / vec2f(dst), 0.0);
+}`;
+
+const VIEW_WGSL = VS + /* wgsl */`
+struct U { a: vec4f, b: vec4f, c: vec4f };
+// a: yaw, pitch, tan(fovY/2), window aspect   b: exposure, peak, knee, picture aspect   c: lod, mode, hspan, vspan
+// mode 0 = spherical (equirectangular, full or partial), 1 = cylindrical, 2 = flat image
+//   flat:      a.x / a.y = picture position (0..1) in the middle of the window, a.z = half window height in picture heights
+//   spherical: hspan / vspan = angular size covered (rad);   cylindrical: hspan = angle covered, vspan = height / width * hspan
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var pano: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+const PI = 3.14159265358979;
+fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
+  let a = abs(c);
+  return sign(c) * select(1.055 * pow(a, 1.0 / 2.4) - 0.055, 12.92 * a, a <= 0.0031308);
+}
+@fragment fn fs(in: VO) -> @location(0) vec4f {
+  let ndc = in.uv * 2.0 - 1.0;
+  var uv = vec2f(0.0);
+  if (u.c.y > 1.5) {
+    uv = vec2f(u.a.x + ndc.x * u.a.z * u.a.w / u.b.w, u.a.y - ndc.y * u.a.z);
+  } else {
+    var d = normalize(vec3f(ndc.x * u.a.w * u.a.z, ndc.y * u.a.z, -1.0));
+    let cp = cos(u.a.y); let sp = sin(u.a.y);
+    d = vec3f(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
+    let cy = cos(u.a.x); let sy = sin(u.a.x);
+    d = vec3f(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
+    let lon = atan2(d.x, -d.z);
+    var v0 = 0.5 - asin(clamp(d.y, -1.0, 1.0)) / u.c.w;                       // spherical
+    if (u.c.y > 0.5) { v0 = 0.5 - (d.y / max(length(d.xz), 1e-6)) / u.c.w; }  // cylindrical: height ~ tan(latitude)
+    uv = vec2f(lon / u.c.z + 0.5, v0);
+  }
+  var c = vec3f(0.0);
+  if (all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) { c = textureSampleLevel(pano, smp, uv, u.c.x).rgb * u.b.x; }
+  // soft highlight shoulder on luminance (keeps hue), then hard limit at peak
+  let pk = u.b.y; let k = u.b.z;
+  let L = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  if (L > k) { let t = (L - k) / (pk - k); c *= (k + (pk - k) * t / (1.0 + t)) / L; }
+  c = clamp(c, vec3f(0.0), vec3f(pk));
+  return vec4f(enc(c.r), enc(c.g), enc(c.b), 1.0);
+}`;
+
+function setInfo() {
+  const lines = [statusLine];
+  for (const k of ['A', 'B']) if (slots[k]) lines.push(`${slots.A && slots.B ? (S.active === k ? '▶ ' : '   ') + k + ': ' : ''}${slots[k].desc}`);
+  infoEl.textContent = lines.filter(Boolean).join('\n');
+  const ab = $('ab');
+  ab.textContent = SLOT_LABEL[S.active];
+  ab.classList.toggle('show', !!(slots.A && slots.B));
+  $('btnAB').hidden = !(slots.A && slots.B);
+}
+
+async function initGPU() {
+  if (!navigator.gpu) throw new Error('WebGPU not available – use a current Chrome or Edge.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('No WebGPU adapter found.');
+  device = await adapter.requestDevice({ requiredLimits: {
+    maxTextureDimension2D: adapter.limits.maxTextureDimension2D } });
+  device.lost.then((i) => { statusLine = 'GPU device lost: ' + i.message; setInfo(); });
+  device.addEventListener('uncapturederror', (e) => {
+    console.error(e.error.message); statusLine = 'GPU error: ' + e.error.message; setInfo(); });
+  ctx = canvas.getContext('webgpu');
+  ctx.configure({ device, format: 'rgba16float', colorSpace: 'srgb',
+                  toneMapping: { mode: 'extended' }, alphaMode: 'opaque' });
+  const extended = ctx.getConfiguration?.()?.toneMapping?.mode === 'extended';
+  const hdrScreen = matchMedia('(dynamic-range: high)').matches;
+  hdrOK = extended && hdrScreen;
+  S.hdr = hdrOK;
+  statusLine = hdrOK ? 'HDR output active'
+    : !extended ? 'SDR fallback (browser has no HDR canvas)' : 'SDR fallback (display not in HDR mode)';
+
+  const mk = (code) => {
+    const module = device.createShaderModule({ code });
+    return device.createRenderPipeline({ layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] } });
+  };
+  viewPipe = mk(VIEW_WGSL); decodePipe = mk(DECODE_WGSL); gainPipe = mk(GAIN_WGSL); mipPipe = mk(MIP_WGSL);
+  sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+                                   addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
+  ubo = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  syncUI(); setInfo();
+}
+
+// Render a full-screen pass (pipe + bind entries) into mip 0 of a new rgba16float
+// texture, then build the mip chain. Returns the texture.
+function makePanoTexture(W, H, pipe, entries) {
+  const maxDim = device.limits.maxTextureDimension2D;
+  if (W > maxDim || H > maxDim) throw new Error(`Image ${W}×${H} exceeds GPU texture limit ${maxDim}.`);
+  const levels = Math.floor(Math.log2(Math.max(W, H))) + 1;
+  const t = device.createTexture({ size: [W, H], format: 'rgba16float', mipLevelCount: levels,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+  const enc = device.createCommandEncoder();
+  const pass = (pl, ents, view) => {
+    const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store',
+      clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    p.setPipeline(pl);
+    p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: ents }));
+    p.draw(3); p.end();
+  };
+  const lv = (i) => t.createView({ baseMipLevel: i, mipLevelCount: 1 });
+  pass(pipe, entries, lv(0));
+  for (let i = 1; i < levels; i++)
+    pass(mipPipe, [{ binding: 0, resource: lv(i - 1) }, { binding: 1, resource: sampler }], lv(i));
+  device.queue.submit([enc.finish()]);
+  return t;
+}
+
+function setSlot(key, tex, w, h, name, autoEV, desc) {
+  const other = slots[key === 'A' ? 'B' : 'A'];
+  slots[key]?.tex.destroy();
+  slots[key] = { tex, w, h, name, autoEV, desc,
+    bind: device.createBindGroup({ layout: viewPipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: ubo } },
+      { binding: 1, resource: tex.createView() },
+      { binding: 2, resource: sampler }] }) };
+  if (!other) {   // first image: set exposure and view; keep them when adding the comparison
+    if (!S.projSet) autoProjection(w, h);
+    S.ev = Math.round(autoEV * 10) / 10; S.yaw = 0; S.pitch = 0; S.fov = defaultFov(); S.zoom = 1; S.cx = 0.5; S.cy = 0.5;
+    applyUrlEV();
+    document.title = name + ' – HDR Pano Viewer';
+  }
+  S.active = key;
+  dropEl.classList.add('gone');
+  statusLine = hdrOK ? 'HDR output active' : 'SDR fallback';
+  syncUI(); setInfo(); redraw();
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const mb = (n) => (n / 1e6).toFixed(1) + ' MB';
+
+async function loadHDR(buf, name, key = 'A') {
+  statusLine = `Decoding ${name}…`; setInfo(); await tick();
+  const t0 = performance.now();
+  const img = decodeRGBE(buf);
+  const ms = performance.now() - t0;
+  const rgbe = device.createTexture({ size: [img.width, img.height], format: 'rgba8uint',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: rgbe }, img.data, { bytesPerRow: img.width * 4 }, [img.width, img.height]);
+  const tex = makePanoTexture(img.width, img.height, decodePipe, [{ binding: 0, resource: rgbe.createView() }]);
+  device.queue.onSubmittedWorkDone().then(() => rgbe.destroy());
+  const st = rgbeStats(img);
+  setSlot(key, tex, img.width, img.height, name, st.autoEV,
+    `${name} · ${img.width}×${img.height} · ${mb(buf.byteLength)} · max ${st.max.toFixed(1)} · ${ms.toFixed(0)} ms`);
+}
+
+async function imageToTexture(blob) {
+  const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const t = device.createTexture({ size: [bmp.width, bmp.height], format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: t }, [bmp.width, bmp.height]);
+  bmp.close();
+  return t;
+}
+
+// meta: parsed pano.json; baseBlob/gainBlob: image blobs
+async function loadPackage(meta, baseBlob, gainBlob) {
+  if (meta.format !== 'hdrpano-gainmap') throw new Error('pano.json: unknown format ' + meta.format);
+  statusLine = `Decoding ${meta.title || 'package'}…`; setInfo(); await tick();
+  const t0 = performance.now();
+  const [base, gain] = await Promise.all([imageToTexture(baseBlob), imageToTexture(gainBlob)]);
+  const W = base.width, H = base.height;
+  if (gain.width !== W || gain.height !== H) throw new Error('base and gain map sizes differ');
+  const gu = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(gu, 0, new Float32Array([meta.gainMin, meta.gainMax, meta.gamma, meta.offset,
+                                                    meta.exposure, 0, 0, 0]));
+  const tex = makePanoTexture(W, H, gainPipe, [
+    { binding: 0, resource: base.createView() }, { binding: 1, resource: gain.createView() },
+    { binding: 2, resource: { buffer: gu } }]);
+  device.queue.onSubmittedWorkDone().then(() => { base.destroy(); gain.destroy(); gu.destroy(); });
+  const ms = performance.now() - t0;
+  const err = meta.stats ? ` · err ${meta.stats.errMeanStops}/${meta.stats.errP99Stops} st` : '';
+  setProjection(meta);
+  // viewExposure = author's intended exposure (null -> automatic = encoding exposure)
+  const preset = typeof meta.viewExposure === 'number';
+  const defEV = preset ? meta.viewExposure : meta.exposure;
+  setSlot('B', tex, W, H, meta.title || 'package', defEV,
+    `${meta.title} · ${W}×${H}${projLabel()} · ${mb(baseBlob.size + gainBlob.size)}${err} · ${ms.toFixed(0)} ms` +
+    (preset ? ` · EV preset ${defEV}` : ''));
+  if (preset) {   // applies to the A/B reference too
+    if (slots.A) slots.A.autoEV = defEV;
+    S.ev = defEV;
+  }
+  presetEV = preset;
+  const mv = meta.view;                      // start view stored by the converter's preview ("Save start view")
+  presetView = null;
+  if (mv && S.proj === 'flat' && Number.isFinite(+mv.zoom)) presetView = { zoom: +mv.zoom, cx: +mv.cx, cy: +mv.cy };
+  else if (mv && S.proj !== 'flat' && Number.isFinite(+mv.yaw)) presetView = { yaw: +mv.yaw, pitch: +mv.pitch || 0, fov: +mv.fov || defaultFov() };
+  applyView(presetView);
+  const up = new URLSearchParams(location.search);       // ?yaw=&pitch=&fov= (flat: ?zoom=&cx=&cy=) override, e.g. to share a view
+  const keys = S.proj === 'flat' ? ['zoom', 'cx', 'cy'] : ['yaw', 'pitch', 'fov'];
+  if (keys.some((k) => up.has(k))) {
+    const base = presetView || {}, o = {};
+    for (const k of keys) o[k] = up.has(k) ? +up.get(k) : base[k];
+    applyView(o);
+  }
+  applyUrlEV(); syncUI(); redraw();
+}
+
+let presetEV = false;
+const urlEV = parseFloat(new URLSearchParams(location.search).get('ev'));
+function applyUrlEV() { if (Number.isFinite(urlEV)) S.ev = urlEV; }
+
+// --- loading from dropped / picked files ---------------------------------
+async function filesFromDrop(dt) {
+  const items = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!items.length) return [...dt.files];
+  const out = [];
+  const walk = async (entry) => {
+    if (entry.isFile) { out.push(await new Promise((res, rej) => entry.file(res, rej))); return; }
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) await walk(e);
+    }
+  };
+  for (const e of items) await walk(e);
+  return out;
+}
+
+async function loadFiles(files) {
+  S.projSet = false;
+  try {
+    const byName = new Map(files.map((f) => [f.name.toLowerCase(), f]));
+    const json = files.find((f) => f.name.toLowerCase().endsWith('.json'));
+    let refName = null;
+    if (json) {
+      const meta = JSON.parse(await json.text());
+      const base = byName.get((meta.base || 'base.webp').toLowerCase());
+      const gain = byName.get((meta.gain || 'gain.webp').toLowerCase());
+      if (!base || !gain) throw new Error(`package incomplete: need ${meta.base} and ${meta.gain} next to pano.json`);
+      refName = meta.reference ? meta.reference.toLowerCase() : null;
+      const ref = refName && byName.get(refName);
+      if (ref) await loadHDR(await ref.arrayBuffer(), `${meta.title} (reference)`, 'A');
+      await loadPackage(meta, base, gain);
+    }
+    for (const f of files) {
+      const n = f.name.toLowerCase();
+      if ((n.endsWith('.hdr') || n.endsWith('.pic')) && n !== refName) await loadHDR(await f.arrayBuffer(), f.name, 'A');
+    }
+    if (!json && !files.some((f) => /\.(hdr|pic)$/i.test(f.name)))
+      throw new Error('nothing to show – drop a .hdr file or a package folder (pano.json + base.webp + gain.webp)');
+  } catch (e) { statusLine = 'Error: ' + e.message; setInfo(); console.error(e); }
+}
+
+// --- loading screen --------------------------------------------------------
+const loadingEl = $('loading'), lText = $('ltext'), lSub = $('lsub'), lBar = $('lbar'), lFill = $('lfill');
+function loadingUI(text, sub, frac) {          // frac: 0..1, or null = unknown (animated bar)
+  lText.textContent = text; lSub.textContent = sub || '';
+  lBar.classList.toggle('indet', frac == null);
+  if (frac != null) lFill.style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+}
+function loadingDone() {
+  if (!document.documentElement.classList.contains('loading-src') || loadingEl.classList.contains('fade')) return;
+  loadingEl.classList.add('fade');
+  setTimeout(() => { document.documentElement.classList.remove('loading-src');
+                     loadingEl.classList.remove('fade'); }, 500);
+}
+function loadingError(msg) {
+  document.documentElement.classList.add('loading-src');
+  loadingEl.classList.remove('fade'); loadingEl.classList.add('err');
+  lText.textContent = 'Could not load the panorama'; lSub.textContent = msg || '';
+}
+
+// fetch with byte progress: onProgress(bytesReceived) ; returns a Blob
+async function fetchBlob(u, onProgress) {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${u}`);
+  if (!r.body || !r.body.getReader) { const b = await r.blob(); onProgress(b.size); return b; }
+  const reader = r.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length; onProgress(got);
+  }
+  return new Blob(chunks, { type: r.headers.get('content-type') || '' });
+}
+
+// online: show the short shareable address (…/panos/<name>/) instead of viewer.html?src=…
+// (that page redirects here again, so reloading works). Only when no further options are in the URL.
+function cleanAddress() {
+  if (!document.documentElement.classList.contains('online-pano')) return;
+  const q = new URLSearchParams(location.search);
+  const m = /^panos\/([A-Za-z0-9._-]+)\/pano\.json$/.exec(q.get('src') || '');
+  if (!m || [...q.keys()].some((k) => k !== 'src')) return;
+  try { history.replaceState(null, '', new URL(`panos/${m[1]}/`, location.href).href); } catch (e) { /* ignore */ }
+}
+
+// self-contained mode: the converter writes view.html with window.__PANO__ = {meta, base, gain} (data: URLs),
+// so a package can be opened by double-click from the file explorer, without any server.
+async function loadEmbedded() {
+  try {
+    const E = window.__PANO__;
+    loadingUI('Preparing HDR image…', (E.meta && E.meta.title) || '', null);
+    const toBlob = async (u) => (await fetch(u)).blob();
+    const [base, gain] = await Promise.all([toBlob(E.base), toBlob(E.gain)]);
+    await tick();
+    await loadPackage(E.meta, base, gain);
+    if (!/^Error/.test(statusLine)) {
+      requestAnimationFrame(() => requestAnimationFrame(loadingDone));
+      setTimeout(loadingDone, 800);
+    } else loadingError(statusLine.replace(/^Error:\s*/, ''));
+  } catch (e) {
+    statusLine = 'Error: ' + e.message; setInfo(); console.error(e);
+    loadingError(e.message);
+  }
+}
+
+async function loadURL(url, withRef) {
+  try {
+    // online: only panoramas of this site (same origin, below ./panos/) - not arbitrary addresses
+    const online = document.documentElement.classList.contains('online-pano');
+    const PANOS = new URL('panos/', location.href).pathname;
+    const guard = (u) => {
+      const x = new URL(u, location.href);
+      if (online && (x.origin !== location.origin || !x.pathname.startsWith(PANOS)))
+        throw new Error('This panorama address is not allowed here.');
+      return x;
+    };
+    const abs = guard(url);
+    const isPkg = abs.pathname.toLowerCase().endsWith('.json');
+    statusLine = 'Loading ' + url + '…'; setInfo();
+    loadingUI('Loading panorama…', 'connecting…', null);
+    // progress over all parallel downloads together
+    const got = {}; let expected = 0;
+    const progress = (key) => (n) => {
+      got[key] = n;
+      const sum = Object.values(got).reduce((a, b) => a + b, 0);
+      loadingUI('Downloading panorama…',
+        expected ? `${mb(sum)} of ${mb(expected)}` : `${mb(sum)}`, expected ? sum / expected : null);
+    };
+    if (isPkg) {
+      const meta = await (await fetch(abs).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${abs}`); return r; })).json();
+      if (meta.sizes) expected = (meta.sizes.base || 0) + (meta.sizes.gain || 0);
+      setProjection(meta);
+      const [base, gain] = await Promise.all([
+        fetchBlob(guard(new URL(meta.base, abs)), progress('base')), fetchBlob(guard(new URL(meta.gain, abs)), progress('gain'))]);
+      if (withRef && meta.reference)
+        await loadHDR(await (await fetchBlob(guard(new URL(meta.reference, abs)), progress('ref'))).arrayBuffer(),
+                      `${meta.title} (reference)`, 'A');
+      loadingUI('Preparing HDR image…', meta.title || '', 1);
+      await tick();
+      await loadPackage(meta, base, gain);
+    } else {
+      const buf = await (await fetchBlob(abs, progress('hdr'))).arrayBuffer();
+      loadingUI('Preparing HDR image…', '', 1); await tick();
+      await loadHDR(buf, abs.pathname.split('/').pop(), 'A');
+    }
+    if (!/^Error/.test(statusLine)) {
+      cleanAddress();
+      requestAnimationFrame(() => requestAnimationFrame(loadingDone));
+      setTimeout(loadingDone, 800);   // safety net: rAF is paused in background tabs
+    }
+    else loadingError(statusLine.replace(/^Error:\s*/, ''));
+  } catch (e) {
+    statusLine = 'Error: ' + e.message; setInfo(); console.error(e);
+    loadingError(e.message);
+  }
+}
+
+// --- rendering -----------------------------------------------------------
+const D2R = Math.PI / 180;
+const wrapDeg = (d) => ((d + 180) % 360 + 360) % 360 - 180;
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+let presetView = null;                       // sph / cyl: {yaw, pitch, fov} in degrees, flat: {zoom, cx, cy}; from pano.json "view"
+
+// ---- what kind of picture is this? (pano.json: projection, hfov, vfov)
+function setProjection(meta) {
+  const kind = (meta && meta.projection) || 'spherical';
+  const W = (meta && meta.width) || 2, H = (meta && meta.height) || 1;
+  if (kind === 'flat') S.proj = 'flat';
+  else {
+    S.hspan = clampN(+(meta && meta.hfov) || 360, 5, 360) * D2R;
+    if (kind === 'cylindrical') { S.proj = 'cyl'; S.vspan = (H / W) * S.hspan; }          // height ~ tan(latitude), in units of the width
+    else { S.proj = 'sph'; S.vspan = clampN(+(meta && meta.vfov) || (meta && meta.hfov ? meta.hfov * H / W : 180), 5, 180) * D2R; }
+  }
+  S.aspect = W / H; S.projSet = true;
+}
+function autoProjection(w, h) {              // a dropped .hdr: 2:1 = full sphere, anything else = a normal picture
+  if (Math.abs(w - 2 * h) <= 2) { S.proj = 'sph'; S.hspan = 2 * Math.PI; S.vspan = Math.PI; } else S.proj = 'flat';
+  S.aspect = w / h; S.projSet = true;
+}
+const isFull360 = () => S.hspan >= 2 * Math.PI - 1e-3;
+function coverV() { return S.proj === 'cyl' ? 2 * Math.atan(S.vspan / 2) : S.vspan; }   // vertical angle covered (rad)
+function defaultFov() { return S.proj === 'flat' ? 90 : clampN(Math.min(90, coverV() / D2R), 15, 120); }
+function pictureAspect() { const s = slots[S.active]; return s ? s.w / s.h : S.aspect; }
+function flatHalf() {                        // half window height in picture heights (zoom 1 = the whole picture fits)
+  const asp = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
+  return Math.max(0.5, 0.5 * pictureAspect() / asp) / S.zoom;
+}
+function projLabel() {
+  if (S.proj === 'flat') return ' · flat';
+  if (S.proj === 'cyl') return ` · cylindrical ${+(S.hspan / D2R).toFixed(1)}°`;
+  return isFull360() && S.vspan >= Math.PI - 1e-3 ? '' : ` · partial ${+(S.hspan / D2R).toFixed(1)}°×${+(S.vspan / D2R).toFixed(1)}°`;
+}
+// keep the camera inside what the picture covers
+function clampView() {
+  if (S.proj === 'flat') { S.zoom = clampN(S.zoom, 0.05, 64); S.cx = clampN(S.cx, 0, 1); S.cy = clampN(S.cy, 0, 1); return; }
+  S.fov = clampN(S.fov, 15, 120);
+  const t = Math.tan(S.fov * Math.PI / 360), asp = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
+  if (!isFull360()) { const m = Math.max(0, S.hspan / 2 - Math.atan(t * asp)); S.yaw = clampN(S.yaw, -m, m); }
+  const pmax = (S.proj === 'sph' && S.vspan >= Math.PI - 1e-3) ? 1.55 : Math.max(0, coverV() / 2 - S.fov * Math.PI / 360);
+  S.pitch = clampN(S.pitch, -pmax, pmax);
+}
+function applyView(v) {
+  v = v || {};
+  if (S.proj === 'flat') {
+    S.zoom = clampN(+v.zoom || 1, 0.05, 64);
+    S.cx = clampN(v.cx === undefined || !Number.isFinite(+v.cx) ? 0.5 : +v.cx, 0, 1);
+    S.cy = clampN(v.cy === undefined || !Number.isFinite(+v.cy) ? 0.5 : +v.cy, 0, 1);
+    return;
+  }
+  S.yaw = wrapDeg(+v.yaw || 0) * D2R;
+  S.pitch = clampN(+v.pitch || 0, -88.8, 88.8) * D2R;
+  S.fov = clampN(+v.fov || defaultFov(), 15, 120);
+}
+function syncView() {                        // live readout of the camera; not while a value is being typed
+  const put = (id, text) => { const o = $(id); if (o.style.display !== 'none') o.value = text; };
+  const flat = S.proj === 'flat';
+  $('lblYaw').textContent = flat ? 'x' : 'yaw'; $('lblPitch').textContent = flat ? 'y' : 'tilt'; $('lblFov').textContent = flat ? 'zoom' : 'fov';
+  if (flat) {
+    put('yawOut', (S.cx * 100).toFixed(1) + '%'); put('pitchOut', (S.cy * 100).toFixed(1) + '%'); put('fovOut', (S.zoom * 100).toFixed(0) + '%');
+  } else {
+    put('yawOut', wrapDeg(S.yaw / D2R).toFixed(1) + '°');
+    put('pitchOut', (S.pitch / D2R).toFixed(1) + '°');
+    put('fovOut', S.fov.toFixed(1) + '°');
+  }
+}
+
+function frame() {
+  dirty = false;
+  if (!device) return;
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.min(8192, Math.max(1, Math.round(canvas.clientWidth * dpr)));
+  const h = Math.min(8192, Math.max(1, Math.round(canvas.clientHeight * dpr)));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const enc = device.createCommandEncoder();
+  const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(),
+    loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+  const s = slots[S.active];
+  if (s) {
+    const peak = S.hdr ? S.peak : 1;
+    if (S.proj === 'flat') {
+      const half = flatHalf();
+      const lod = Math.log2(Math.max(2 * half * s.h / h, 1e-6));            // source texels per screen pixel
+      device.queue.writeBuffer(ubo, 0, new Float32Array([
+        S.cx, S.cy, half, w / h,
+        Math.pow(2, S.ev), peak, peak * 0.5, s.w / s.h,
+        lod, 2, 0, 0]));
+    } else {
+      const t = Math.tan(S.fov * Math.PI / 360);
+      const lod = Math.log2((2 * t / h) / (S.hspan / s.w));
+      device.queue.writeBuffer(ubo, 0, new Float32Array([
+        S.yaw, S.pitch, t, w / h,
+        Math.pow(2, S.ev), peak, peak * 0.5, 0,
+        lod, S.proj === 'cyl' ? 1 : 0, S.hspan, S.vspan]));
+    }
+    pass.setPipeline(viewPipe); pass.setBindGroup(0, s.bind); pass.draw(3);
+  }
+  pass.end();
+  device.queue.submit([enc.finish()]);
+}
+function redraw() { clampView(); syncView(); if (!dirty) { dirty = true; requestAnimationFrame(frame); } }
+
+function syncUI() {
+  syncView();
+  $('ev').value = S.ev;
+  $('evOut').value = (S.ev > 0 ? '+' : '') + (Math.abs(S.ev * 10 - Math.round(S.ev * 10)) < 1e-6 ? S.ev.toFixed(1) : S.ev.toFixed(2));
+  $('peak').value = S.peak; $('peakOut').value = (Number.isInteger(S.peak * 2) ? S.peak : +S.peak.toFixed(2)) + '×';
+  $('peak').disabled = !S.hdr;
+  const b = $('btnMode'); b.textContent = S.hdr ? 'HDR' : 'SDR'; b.classList.toggle('on', S.hdr);
+  b.title = hdrOK ? 'Toggle HDR / SDR comparison' : 'HDR not available on this browser/display';
+  $('btnAB').textContent = S.active === 'A' ? 'A → B' : 'B → A';
+  $('btnAuto').textContent = presetEV ? 'Reset EV' : 'Auto EV';
+  $('btnAuto').title = presetEV ? 'Back to the exposure preset stored in pano.json' : 'Automatic exposure (log-average to mid grey)';
+}
+
+function toggleAB() {
+  if (!(slots.A && slots.B)) return;
+  S.active = S.active === 'A' ? 'B' : 'A';
+  syncUI(); setInfo(); redraw();
+}
+
+// --- UI events -----------------------------------------------------------
+$('ev').addEventListener('input', (e) => { S.ev = +e.target.value; syncUI(); redraw(); });
+$('peak').addEventListener('input', (e) => { S.peak = +e.target.value; store.set('peak', S.peak); syncUI(); redraw(); });
+// double-click a value to type it (Enter/click away = apply, Esc = cancel); clamped to the slider range
+function makeEditable(outEl, rangeEl, get, set) {
+  outEl.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    if (rangeEl.disabled || outEl.style.display === 'none') return;
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.inputMode = 'decimal'; inp.className = 'numedit';
+    inp.value = String(+get().toFixed(2)); inp.setAttribute('aria-label', rangeEl.id + ' value');
+    outEl.style.display = 'none'; outEl.after(inp); inp.focus(); inp.select();
+    let done = false;
+    const finish = (apply) => {
+      if (done) return; done = true;
+      if (apply) {
+        const v = parseFloat(inp.value.replace(',', '.'));
+        if (Number.isFinite(v)) set(Math.min(+rangeEl.max, Math.max(+rangeEl.min, v)));
+      }
+      inp.remove(); outEl.style.display = ''; syncUI(); redraw();
+    };
+    inp.addEventListener('keydown', (k) => {
+      k.stopPropagation();
+      if (k.key === 'Enter') finish(true); else if (k.key === 'Escape') finish(false);
+    });
+    inp.addEventListener('blur', () => finish(true));
+  });
+}
+makeEditable($('evOut'), $('ev'), () => S.ev, (v) => { S.ev = v; });
+const isFlat = () => S.proj === 'flat';
+makeEditable($('yawOut'), { id: 'yaw', get min() { return isFlat() ? 0 : -360; }, get max() { return isFlat() ? 100 : 360; }, disabled: false },
+  () => isFlat() ? S.cx * 100 : wrapDeg(S.yaw / D2R), (v) => { if (isFlat()) S.cx = v / 100; else S.yaw = wrapDeg(v) * D2R; });
+makeEditable($('pitchOut'), { id: 'tilt', get min() { return isFlat() ? 0 : -88.8; }, get max() { return isFlat() ? 100 : 88.8; }, disabled: false },
+  () => isFlat() ? S.cy * 100 : S.pitch / D2R, (v) => { if (isFlat()) S.cy = v / 100; else S.pitch = v * D2R; });
+makeEditable($('fovOut'), { id: 'fov', get min() { return isFlat() ? 5 : 15; }, get max() { return isFlat() ? 6400 : 120; }, disabled: false },
+  () => isFlat() ? S.zoom * 100 : S.fov, (v) => { if (isFlat()) S.zoom = v / 100; else S.fov = v; });
+$('btnResetView').addEventListener('click', () => { applyView(presetView); redraw(); });
+
+// "Save start view": only offered when the page was opened from the converter's local preview (?save=<secret>)
+const SAVE_TOKEN = new URLSearchParams(location.search).get('save');
+if (SAVE_TOKEN && !document.documentElement.classList.contains('online-pano')) $('btnSaveView').hidden = false;
+$('btnSaveView').addEventListener('click', async () => {
+  const btn = $('btnSaveView'), src = new URLSearchParams(location.search).get('src');
+  if (!src) return;
+  const view = S.proj === 'flat' ? { zoom: +S.zoom.toFixed(3), cx: +S.cx.toFixed(4), cy: +S.cy.toFixed(4) }
+    : { yaw: +wrapDeg(S.yaw / D2R).toFixed(1), pitch: +(S.pitch / D2R).toFixed(1), fov: +S.fov.toFixed(1) };
+  const label = 'Save start view';
+  try {
+    const r = await fetch(new URL(src.replace(/pano\.json$/, 'save'), location.href), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Save-Token': SAVE_TOKEN },
+      body: JSON.stringify({ ...view, viewExposure: +S.ev.toFixed(2) }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    presetView = view; presetEV = true; syncUI();
+    btn.textContent = 'Saved ✓';
+  } catch (e) { console.error(e); btn.textContent = 'Save failed'; }
+  setTimeout(() => { btn.textContent = label; }, 2200);
+});
+makeEditable($('peakOut'), $('peak'), () => S.peak, (v) => { S.peak = v; store.set('peak', S.peak); });
+$('btnMode').addEventListener('click', () => { if (hdrOK) { S.hdr = !S.hdr; syncUI(); redraw(); } });
+$('btnAuto').addEventListener('click', () => { const s = slots[S.active]; if (s) { S.ev = Math.round(s.autoEV * 10) / 10; syncUI(); redraw(); } });
+$('btnAB').addEventListener('click', toggleAB);
+$('btnOpen').addEventListener('click', () => $('file').click());
+$('btnFold').addEventListener('click', () => {
+  const folded = $('ui').classList.toggle('folded');
+  const b = $('btnFold');
+  b.textContent = folded ? '▸' : '▾';
+  b.title = b.ariaLabel = folded ? 'Show panel' : 'Collapse panel';
+  b.setAttribute('aria-expanded', String(!folded));
+});
+$('file').addEventListener('change', (e) => loadFiles([...e.target.files]));
+const toggleFull = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$('btnFull').addEventListener('click', toggleFull);
+canvas.addEventListener('dblclick', toggleFull);
+function nudge(dx, dy) {                     // arrow keys; dy > 0 = up
+  if (S.proj === 'flat') { const st = 0.04 * 2 * flatHalf(); S.cx += dx * st / pictureAspect(); S.cy -= dy * st; }
+  else { S.yaw += dx * 0.05; S.pitch += dy * 0.05; }
+  redraw();
+}
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  const k = e.key.toLowerCase();
+  if ((k === '+' || k === '=' || k === '-' || k === '_') && !e.ctrlKey && !e.metaKey && !e.altKey) {   // one stop brighter / darker
+    S.ev = Math.min(10, Math.max(-10, Math.round((S.ev + (k === '+' || k === '=' ? 1 : -1)) * 100) / 100)); syncUI(); redraw();
+  }
+  else if (k === 'f') toggleFull();
+  else if (k === 'h') $('ui').classList.toggle('hidden');
+  else if (k === 'b' || k === ' ') toggleAB();
+  else if (k === 'arrowleft') nudge(-1, 0);
+  else if (k === 'arrowright') nudge(1, 0);
+  else if (k === 'arrowup') nudge(0, 1);
+  else if (k === 'arrowdown') nudge(0, -1);
+  else return;
+  e.preventDefault();
+});
+
+// drag to look (grab style), wheel / pinch to zoom
+const pointers = new Map();
+let pinchDist = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  canvas.classList.add('drag');
+});
+canvas.addEventListener('pointermove', (e) => {
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  const cur = { x: e.clientX, y: e.clientY };
+  pointers.set(e.pointerId, cur);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchDist) { if (S.proj === 'flat') S.zoom *= dist / pinchDist; else S.fov = Math.min(120, Math.max(15, S.fov * pinchDist / dist)); }
+    pinchDist = dist; redraw(); return;
+  }
+  if (S.proj === 'flat') {                   // pan the picture
+    const per = 2 * flatHalf() / canvas.clientHeight;
+    S.cx -= (cur.x - prev.x) * per / pictureAspect();
+    S.cy -= (cur.y - prev.y) * per;
+    redraw(); return;
+  }
+  const anglePerPx = 2 * Math.tan(S.fov * Math.PI / 360) / canvas.clientHeight;
+  S.yaw -= (cur.x - prev.x) * anglePerPx;
+  S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch + (cur.y - prev.y) * anglePerPx));
+  redraw();
+});
+const endPointer = (e) => { pointers.delete(e.pointerId); pinchDist = 0; if (!pointers.size) canvas.classList.remove('drag'); };
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (S.proj === 'flat') S.zoom *= Math.exp(-e.deltaY * 0.001);
+  else S.fov = Math.min(120, Math.max(15, S.fov * Math.exp(e.deltaY * 0.001)));
+  redraw();
+}, { passive: false });
+
+// drag & drop (files or folders)
+const anySlot = () => slots.A || slots.B;
+addEventListener('dragover', (e) => { e.preventDefault(); dropEl.classList.remove('gone'); dropEl.classList.add('over'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) { dropEl.classList.remove('over'); if (anySlot()) dropEl.classList.add('gone'); } });
+addEventListener('drop', async (e) => {
+  e.preventDefault(); dropEl.classList.remove('over');
+  if (anySlot()) dropEl.classList.add('gone');
+  loadFiles(await filesFromDrop(e.dataTransfer));
+});
+
+new ResizeObserver(redraw).observe(canvas);
+matchMedia('(dynamic-range: high)').addEventListener('change', () => location.reload());
+
+// embedded in a page of another site? (the server header forbids it; this is the fallback)
+function framedByForeign() {
+  if (window.top === window.self) return false;
+  try { return window.top.location.origin !== location.origin; } catch (e) { return true; }
+}
+// Optional site settings: a file `viewer-config.json` next to this page (or window.__VIEWER_CONFIG__ in a page that
+// embeds the viewer). Without it there is no credit line and embedding in other sites is allowed. Example:
+//   { "credit": { "text": "© Your Name · example.com", "url": "https://example.com/" },
+//     "frameProtection": { "enabled": true, "siteName": "example.com" } }
+// credit: small link in the corner of the picture (shown on web pages that show a panorama, not in the local preview);
+// frameProtection: when another site embeds this viewer in a frame, show "This panorama is shown on <siteName>" + a link instead.
+async function loadViewerConfig() {
+  let c = window.__VIEWER_CONFIG__;
+  if (!c) {
+    try { const r = await fetch('viewer-config.json', { cache: 'no-cache' }); if (r.ok) c = await r.json(); } catch (e) { /* none */ }
+  }
+  c = c && typeof c === 'object' ? c : {};
+  return { credit: Object.assign({ text: '', url: '' }, c.credit),
+           frameProtection: Object.assign({ enabled: false, siteName: '' }, c.frameProtection) };
+}
+const VIEWER_CFG = await loadViewerConfig();
+if (VIEWER_CFG.credit.text) {
+  const el = $('credit');
+  el.textContent = String(VIEWER_CFG.credit.text);
+  if (/^https?:\/\//i.test(VIEWER_CFG.credit.url || '')) el.href = VIEWER_CFG.credit.url; else el.removeAttribute('target');
+  document.documentElement.classList.add('has-credit');
+}
+if (VIEWER_CFG.frameProtection.enabled && framedByForeign()) {
+  document.documentElement.classList.add('loading-src');
+  loadingEl.classList.add('err');
+  lText.textContent = 'This panorama is shown on ' + (VIEWER_CFG.frameProtection.siteName || location.hostname);
+  lSub.innerHTML = '';
+  const a = document.createElement('a');
+  a.href = location.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open it there';
+  a.style.color = '#c9a227'; lSub.appendChild(a);
+  throw new Error('framed by a foreign site');   // stops this module: nothing is loaded
+}
+
+initGPU().then(() => {
+  redraw();
+  const q = new URLSearchParams(location.search);
+  if (window.__PANO__) loadEmbedded();
+  else if (q.get('src')) loadURL(q.get('src'), q.has('ref'));
+}).catch((e) => {
+  statusLine = 'Error: ' + e.message; setInfo(); $('dropSub').textContent = e.message;
+  if (window.__PANO__ || new URLSearchParams(location.search).has('src')) loadingError(e.message);
+});
+</script>
+</body>
+</html>

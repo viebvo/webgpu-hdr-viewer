@@ -1,0 +1,7 @@
+# HDR Pano converter - runtime requirements (Python 3.10 or newer, with tkinter)
+numpy>=1.24
+pillow>=10.0
+opencv-python-headless>=4.8
+OpenEXR>=3.2            # only needed for .exr input
+tkinterdnd2>=0.3        # drag & drop in the converter window
+send2trash>=1.8; sys_platform != "win32"    # "Delete" moves to the Trash on macOS / Linux

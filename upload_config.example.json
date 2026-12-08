@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy to upload_config.json and fill in. Use either password or key_file.",
+  "host": "sftp.example.com",
+  "port": 22,
+  "username": "your-user",
+  "password": "",
+  "key_file": "",
+  "remote_root": "/hdr",
+  "base_url": "https://example.com/hdr/"
+}

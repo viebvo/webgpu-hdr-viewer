@@ -1,0 +1,60 @@
+name: release
+
+# A tag "v..." builds the converter on all systems, tests every build and collects them in a DRAFT release.
+# "Run workflow" (manual start) only builds and tests.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: HDRPano-Converter-windows-x64.exe
+          - os: macos-latest
+            asset: HDRPano-Converter-macos-apple-silicon.zip
+          - os: macos-15-intel
+            asset: HDRPano-Converter-macos-intel.zip
+          - os: ubuntu-22.04
+            asset: HDRPano-Converter-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Virtual screen (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: python -m pip install -r requirements-build.txt
+      - run: python portable/build.py --asset ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: release/${{ matrix.asset }}
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" release/HDRPano-* --draft --title "$GITHUB_REF_NAME" --notes-file .github/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

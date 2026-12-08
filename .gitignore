@@ -1,0 +1,29 @@
+# environments / caches
+.venv/
+__pycache__/
+*.pyc
+# build output
+build/
+release/
+portable/_build/
+portable/dist/
+*.spec
+build.log
+# secrets and local state - never commit
+upload_config.json
+known_hosts
+upload_log.jsonl
+portable/HDRPano-Converter-settings.json
+HDRPano-Converter-settings.json
+# data (large): panoramas, results, test pictures
+*.hdr
+*.exr
+*.psd
+*.tif
+*.tiff
+incoming/
+testpanos/
+web/
+web_new/
+HDRPano-output/
+panos/

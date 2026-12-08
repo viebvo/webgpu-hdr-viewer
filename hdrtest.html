@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDR Display Test</title>
+<style>
+  :root { --bg: #000; --fg: #ddd; --dim: #888; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.4 system-ui, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; color: var(--dim); font-weight: 600; }
+  #status { padding: 10px 12px; border: 1px solid #333; border-radius: 6px; white-space: pre-line; }
+  #status.ok { border-color: #2a6; } #status.bad { border-color: #c33; }
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+  .cell { display: flex; flex-direction: column; gap: 4px; }
+  .cell canvas, .cell .css { width: 100%; height: 90px; display: block; border-radius: 4px; }
+  .cell span { font-size: 12px; color: var(--dim); text-align: center; }
+  .cell.ref span { color: #c9a227; }
+  .wide canvas { width: 100%; height: 70px; display: block; border-radius: 4px; }
+  .ticks { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-top: 4px; }
+  label { user-select: none; cursor: pointer; }
+  p.note { color: var(--dim); max-width: 75ch; }
+</style>
+</head>
+<body>
+<main>
+  <h1>HDR Display Test (WebGPU, extended tone mapping)</h1>
+  <div id="status">Checking…</div>
+
+  <h2>1 · Calibration: canvas vs. plain CSS (must look identical)</h2>
+  <div class="row" id="calib"></div>
+  <p class="note">Gold labels are plain CSS colors (SDR). If the canvas patch next to it looks different,
+    the encoding assumption is wrong – try the checkbox:
+    <label><input type="checkbox" id="encToggle" checked> shader applies sRGB curve</label></p>
+
+  <h2>2 · Brightness steps (multiples of SDR white)</h2>
+  <div class="row" id="steps"></div>
+  <p class="note">On a working HDR setup, patches above 1× glow brighter than the CSS white patch.
+    Where neighbouring patches stop getting brighter, your display's headroom ends.</p>
+
+  <h2>3 · Log gradient 1/16× … 16×</h2>
+  <div class="wide" id="grad"></div>
+  <div class="ticks"><span>1/16</span><span>1/4</span><span>1×</span><span>4×</span><span>16×</span></div>
+
+  <h2>4 · Saturated colours at 1× and 4×</h2>
+  <div class="row" id="colors"></div>
+</main>
+
+<script type="module">
+const WGSL = /* wgsl */`
+struct U { a: vec4f, b: vec4f, mode: vec4f };   // mode.x: 0 solid, 1 log-gradient; mode.y: 1 = apply sRGB curve
+@group(0) @binding(0) var<uniform> u: U;
+struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+  var o: VO; o.p = vec4f(pos[i], 0, 1); o.uv = pos[i] * 0.5 + 0.5; return o;
+}
+// sign-preserving extended sRGB transfer (linear -> encoded)
+fn enc(c: f32) -> f32 {
+  let a = abs(c);
+  let e = select(1.055 * pow(a, 1.0 / 2.4) - 0.055, 12.92 * a, a <= 0.0031308);
+  return sign(c) * e;
+}
+@fragment fn fs(in: VO) -> @location(0) vec4f {
+  var lin = u.a.rgb;
+  if (u.mode.x > 0.5) { lin = u.a.rgb * exp2(mix(u.b.x, u.b.y, in.uv.x)); }
+  if (u.mode.y > 0.5) { return vec4f(enc(lin.r), enc(lin.g), enc(lin.b), 1.0); }
+  return vec4f(lin, 1.0);
+}`;
+
+const statusEl = document.getElementById('status');
+const lines = [];
+const log = (s) => { lines.push(s); statusEl.textContent = lines.join('\n'); };
+
+const hdrMedia = matchMedia('(dynamic-range: high)').matches;
+log(`Browser reports HDR display (dynamic-range: high): ${hdrMedia ? 'YES' : 'no'}`);
+
+const tiles = [];   // { canvas, ctx, ubo, bind, a, b, mode }
+let device, pipeline, extendedOK = true;
+
+function addTile(parent, label, a, opts = {}) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  const c = document.createElement('canvas');
+  cell.append(c);
+  const s = document.createElement('span'); s.textContent = label; cell.append(s);
+  parent.append(cell);
+  tiles.push({ canvas: c, a, b: opts.b || [0, 0, 0, 0], mode: opts.mode || 0 });
+}
+function addCss(parent, label, css) {
+  const cell = document.createElement('div');
+  cell.className = 'cell ref';
+  const d = document.createElement('div'); d.className = 'css'; d.style.background = css;
+  const s = document.createElement('span'); s.textContent = label;
+  cell.append(d, s); parent.append(cell);
+}
+
+// --- layout ---
+const calib = document.getElementById('calib');
+addCss(calib, 'CSS #ffffff', '#ffffff');  addTile(calib, 'canvas 1.0', [1, 1, 1, 0]);
+addCss(calib, 'CSS #bcbcbc', '#bcbcbc');  addTile(calib, 'canvas 0.5 lin', [0.5, 0.5, 0.5, 0]);
+addCss(calib, 'CSS #808080', '#808080');  addTile(calib, 'canvas 0.216 lin', [0.2159, 0.2159, 0.2159, 0]);
+
+const steps = document.getElementById('steps');
+addCss(steps, 'CSS white (SDR)', '#ffffff');
+for (const m of [1, 1.5, 2, 3, 4, 6, 8, 12, 16]) addTile(steps, `${m}×`, [m, m, m, 0]);
+
+const grad = document.getElementById('grad');
+{
+  const c = document.createElement('canvas'); grad.append(c);
+  tiles.push({ canvas: c, a: [1, 1, 1, 0], b: [-4, 4, 0, 0], mode: 1 });
+}
+
+const colors = document.getElementById('colors');
+for (const [n, rgb] of [['red', [1, 0, 0]], ['green', [0, 1, 0]], ['blue', [0, 0, 1]], ['yellow', [1, 1, 0]]]) {
+  addTile(colors, `${n} 1×`, [...rgb, 0]);
+  addTile(colors, `${n} 4×`, [...rgb.map(v => v * 4), 0]);
+}
+
+// --- WebGPU ---
+async function init() {
+  if (!navigator.gpu) { fail('WebGPU not available in this browser.'); return; }
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) { fail('No WebGPU adapter.'); return; }
+  device = await adapter.requestDevice();
+  const module = device.createShaderModule({ code: WGSL });
+  pipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module, entryPoint: 'vs' },
+    fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+    primitive: { topology: 'triangle-list' },
+  });
+  for (const t of tiles) {
+    t.ctx = t.canvas.getContext('webgpu');
+    t.ctx.configure({ device, format: 'rgba16float', colorSpace: 'srgb',
+                      toneMapping: { mode: 'extended' }, alphaMode: 'opaque' });
+    t.ubo = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    t.bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+                                      entries: [{ binding: 0, resource: { buffer: t.ubo } }] });
+  }
+  const cfg = tiles[0].ctx.getConfiguration?.();
+  const tm = cfg?.toneMapping?.mode;
+  extendedOK = tm === 'extended';
+  log(`WebGPU adapter: ${adapter.info?.vendor || '?'} ${adapter.info?.architecture || ''}`.trim());
+  log(`Canvas tone mapping mode accepted: ${tm ?? 'unknown (getConfiguration not supported)'}`);
+  statusEl.className = extendedOK && hdrMedia ? 'ok' : 'bad';
+  if (!extendedOK) log('→ Browser does not support extended (HDR) canvas output. Use current Chrome/Edge.');
+  else if (!hdrMedia) log('→ Canvas could do HDR, but this display/window is not in HDR mode (Windows: Settings → Display → Use HDR).');
+  else log('→ Everything reports HDR-capable. Check visually: do the steps above 1× glow?');
+  new ResizeObserver(draw).observe(document.body);
+  draw();
+}
+
+function fail(msg) { statusEl.className = 'bad'; log(msg); }
+
+function draw() {
+  if (!device) return;
+  const enc = document.getElementById('encToggle').checked ? 1 : 0;
+  const dpr = devicePixelRatio || 1;
+  const ce = device.createCommandEncoder();
+  for (const t of tiles) {
+    const w = Math.max(1, Math.round(t.canvas.clientWidth * dpr));
+    const h = Math.max(1, Math.round(t.canvas.clientHeight * dpr));
+    if (t.canvas.width !== w || t.canvas.height !== h) { t.canvas.width = w; t.canvas.height = h; }
+    device.queue.writeBuffer(t.ubo, 0, new Float32Array([...t.a, ...t.b, t.mode, enc, 0, 0]));
+    const pass = ce.beginRenderPass({ colorAttachments: [{
+      view: t.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+      clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    pass.setPipeline(pipeline); pass.setBindGroup(0, t.bind); pass.draw(3); pass.end();
+  }
+  device.queue.submit([ce.finish()]);
+}
+
+document.getElementById('encToggle').addEventListener('change', draw);
+matchMedia('(dynamic-range: high)').addEventListener('change', () => location.reload());
+init().catch(e => fail('Error: ' + e.message));
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# the exact versions the release programs are built with (python portable/build.py), Python 3.12
+numpy==2.2.6
+pillow==12.3.0
+opencv-python-headless==5.1.0.95
+OpenEXR==3.5.2
+tkinterdnd2==0.7.0
+imagecodecs==2025.3.30          # HDR thumbnails on the overview page
+send2trash>=1.8; sys_platform != "win32"
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
