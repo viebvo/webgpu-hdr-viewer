@@ -3,6 +3,8 @@ The HDR Pano Converter: drop `.hdr` / `.exr` panoramas into the window and get w
 It also **merges exposure brackets into HDR by drag & drop**, with micro-alignment (*Merge brackets…*). Still rough around
 the edges: completely white and completely black areas sometimes get the wrong brightness.
 
+Concept: Bernhard Vogl · Technical implementation: Claude (Anthropic)
+
 See the viewer at work: [showreel](https://dativ.at/hdr/reel/) · [gallery](https://dativ.at/hdr/) ·
 [getting started](https://viebvo.github.io/webgpu-hdr-viewer/)
 

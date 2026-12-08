@@ -1,5 +1,7 @@
 # WebGPU HDR Viewer – true-HDR 360° panoramas in the browser
 
+**Concept and panoramas:** Bernhard Vogl &nbsp;·&nbsp; **Technical implementation:** Claude (Anthropic's AI model)
+
 ### ▶ [**Play the showreel**](https://dativ.at/hdr/reel/) &nbsp;·&nbsp; 🖼 [**Gallery of HDR panoramas**](https://dativ.at/hdr/) &nbsp;·&nbsp; 🚀 [**Getting started**](https://viebvo.github.io/webgpu-hdr-viewer/) &nbsp;·&nbsp; ⬇ [**Download the converter**](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest)
 
 [![Views from the showreel](docs/showreel.jpg)](https://dativ.at/hdr/reel/)
@@ -79,7 +81,9 @@ Reports are welcome in the [issues](https://github.com/viebvo/webgpu-hdr-viewer/
 
 ## Credits and licence
 
-Concept and panoramas: **Bernhard Vogl** ([dativ.at](https://dativ.at/hdr/)) · Implementation: **Claude** (Anthropic)
+Concept and panoramas: **Bernhard Vogl** ([dativ.at](https://dativ.at/hdr/)). Technical implementation – viewer,
+converter, bracket merge, builds and this documentation: **Claude** (Anthropic), working with Bernhard, who tested
+and judged the results on a real HDR screen.
 
 The code is under the [MIT licence](LICENSE). The photographs (`docs/showreel.*` and everything shown on dativ.at) are
 © Bernhard Vogl and **not** covered by that licence.
