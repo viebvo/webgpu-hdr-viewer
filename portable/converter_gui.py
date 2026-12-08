@@ -1036,8 +1036,8 @@ class MergeDialog(tk.Toplevel):
         self.app = app
         self.title("Merge brackets")
         self.transient(app.root)
-        self.geometry("600x620")
-        self.minsize(560, 560)
+        self.geometry("600x660")
+        self.minsize(560, 600)
         self.running = False
         self.result = None
         self.q = queue.Queue()
@@ -1049,8 +1049,8 @@ class MergeDialog(tk.Toplevel):
         hd = ttk.Frame(f)
         hd.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.l_head = ttk.Label(hd, text="", style="Head.TLabel")
-        self.l_head.pack(side="left")
-        ttk.Checkbutton(hd, text="Batch: several pictures", variable=self.v_batch, command=self._mode_changed).pack(side="right")
+        self.l_head.pack(anchor="w")
+        ttk.Checkbutton(hd, text="Batch: several pictures", variable=self.v_batch, command=self._mode_changed).pack(anchor="w", pady=(4, 0))
         self.lb = tk.Listbox(f, selectmode="extended", height=6, activestyle="none")
         self.lb.grid(row=1, column=0, sticky="nsew", pady=6)
         side = ttk.Frame(f)

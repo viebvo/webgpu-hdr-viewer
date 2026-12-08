@@ -18,10 +18,19 @@ On an HDR screen, windows, skies and lamps really shine: this is not tone mappin
 - **Exposure brackets → HDR by drag & drop**, with micro-alignment ([below](#hdr-from-exposure-brackets--drag-drop-done)).
 - **Plain static hosting** – copy the files to any web space with https.
 
+## What the converter looks like
+
+![The converter window: a list of panoramas with thumbnails, on the right title, picture type, start view and groups](docs/screenshot-converter.png)
+
+Drop pictures on the left, set title, start exposure, start view and groups on the right. **Preview/Edit** opens a panorama
+in the viewer.
+
 ## HDR from exposure brackets – drag, drop, done
 
 No HDR file yet? If you have your panorama stitched once per exposure (JPG, TIFF or PNG), press **Merge brackets…**,
 drop the exposures into the window and merge. The result is a `.hdr` that lands straight in the converter.
+
+<img src="docs/screenshot-merge.png" width="440" alt="The Merge brackets window with five exposures of one picture">
 
 - **Micro-alignment:** small offsets between the exposures are corrected locally (optical flow), only where it really
   helps, so moving things are left alone.
@@ -85,5 +94,5 @@ Concept and panoramas: **Bernhard Vogl** ([dativ.at](https://dativ.at/hdr/)). Te
 converter, bracket merge, builds and this documentation: **Claude** (Anthropic), working with Bernhard, who tested
 and judged the results on a real HDR screen.
 
-The code is under the [MIT licence](LICENSE). The photographs (`docs/showreel.*` and everything shown on dativ.at) are
-© Bernhard Vogl and **not** covered by that licence.
+The code is under the [MIT licence](LICENSE). The photographs (`docs/showreel.*`, the pictures visible in the screenshots and everything
+shown on dativ.at) are © Bernhard Vogl and **not** covered by that licence.

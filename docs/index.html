@@ -20,6 +20,7 @@
   .buttons a { border: 1px solid #e0b43a; border-radius: 30px; padding: 9px 20px; text-decoration: none; }
   .buttons a.main, .buttons a:hover { background: #e0b43a; color: #000; }
   li { margin-bottom: 10px; }
+  .shot { display: block; max-width: 100%; height: auto; margin: 16px 0; border-radius: 6px; }
   code, pre { background: #222226; border-radius: 5px; font-size: 14px; }
   code { padding: 1px 5px; }
   pre { padding: 12px 14px; overflow-x: auto; }
@@ -46,6 +47,7 @@
   <h2>HDR from exposure brackets – drag, drop, done</h2>
   <p>Stitched your panorama once per exposure? Press <b>Merge brackets…</b> in the converter, drop the JPG, TIFF or PNG files
     and get an HDR file that goes straight on into the web format.</p>
+  <img class="shot" src="screenshot-merge.png" width="440" height="511" alt="The Merge brackets window with five exposures of one picture">
   <ul>
     <li><b>Micro-alignment</b> corrects small offsets between the exposures, only where it really helps.</li>
     <li><b>No ghosts:</b> every region comes from the one best exposure.</li>
@@ -54,6 +56,7 @@
   <p><small>Still rough around the edges: completely white and completely black areas sometimes get the wrong brightness.</small></p>
 
   <h2>Set it up in three steps</h2>
+  <a href="screenshot-converter.png"><img class="shot" src="screenshot-converter.png" width="1562" height="1279" alt="The converter window: panorama list with thumbnails and the settings on the right"></a>
   <ol>
     <li><b>Get the converter</b> from the <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">latest release</a>
       (Windows, macOS, Linux; no installation). The programs are not code-signed: on Windows choose <i>More info → Run anyway</i>,
