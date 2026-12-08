@@ -2,7 +2,12 @@
 
 **Concept and panoramas:** Bernhard Vogl &nbsp;·&nbsp; **Technical implementation:** Claude (Anthropic's AI model)
 
-### ▶ [**Play the showreel**](https://dativ.at/hdr/reel/) &nbsp;·&nbsp; 🖼 [**Gallery of HDR panoramas**](https://dativ.at/hdr/) &nbsp;·&nbsp; 🚀 [**Getting started**](https://viebvo.github.io/webgpu-hdr-viewer/) &nbsp;·&nbsp; ⬇ [**Download the converter**](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest)
+<p>
+  <a href="https://dativ.at/hdr/reel/"><img src="docs/button-showreel.svg" height="42" alt="Play the showreel"></a>&nbsp;
+  <a href="https://dativ.at/hdr/"><img src="docs/button-gallery.svg" height="42" alt="Gallery of HDR panoramas on dativ.at"></a>&nbsp;
+  <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest"><img src="docs/button-download.svg" height="42" alt="Download the converter"></a>&nbsp;
+  <a href="https://viebvo.github.io/webgpu-hdr-viewer/"><img src="docs/button-guide.svg" height="42" alt="Getting started"></a>&nbsp;
+</p>
 
 [![Views from the showreel](docs/showreel.jpg)](https://dativ.at/hdr/reel/)
 
