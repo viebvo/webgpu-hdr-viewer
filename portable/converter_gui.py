@@ -2752,6 +2752,10 @@ def selftest(files):
         check(os.path.exists(hdr_out) and hd.shape == scene.shape, f"merge: 3 shots (non-ASCII folder) -> {hd.shape[1]}x{hd.shape[0]} HDR written")
         scatter = float(np.std(np.log2(np.maximum(lum_out[sel], 1e-6) / (ratio * lum_in[sel]))))
         check(scatter < 0.25, f"merge: scene recovered up to one scale factor (scatter {scatter:.3f} stops)")
+        hf = merge.run(shots, step=2.0, align="flow", log=lambda m: None)
+        moved = float(np.median(np.abs(np.log2(np.maximum(hf @ convert.LUM, 1e-6)[sel] / np.maximum(lum_out[sel], 1e-6)))))
+        check(hf.shape == scene.shape and bool(np.isfinite(hf).all()) and moved < 0.1,
+              f"merge with micro-alignment: aligned series stays as it is (median difference {moved:.3f} stops)")
         # batch: two series (named <name>_<number>) + one stray file in a non-ASCII folder
         sdir = os.path.join(out, "Serien ö")
         os.makedirs(sdir, exist_ok=True)

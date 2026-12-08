@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebGPU HDR Viewer – getting started</title>
-<meta name="description" content="True-HDR 360° panoramas in the browser: viewer and converter. See it in action and set it up in three steps.">
+<meta name="description" content="True-HDR 360° panoramas in the browser: viewer, converter and exposure-bracket merging by drag and drop. See it in action and set it up in three steps.">
 <style>
   body { margin: 0; background: #141416; color: #d8d8d8; font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
   main { max-width: 780px; margin: 0 auto; padding: 36px 20px 60px; }
@@ -41,6 +41,16 @@
     <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">Download converter</a>
     <a href="https://github.com/viebvo/webgpu-hdr-viewer">Source on GitHub</a>
   </div>
+
+  <h2>HDR from exposure brackets – drag, drop, done</h2>
+  <p>Stitched your panorama once per exposure? Press <b>Merge brackets…</b> in the converter, drop the JPG, TIFF or PNG files
+    and get an HDR file that goes straight on into the web format.</p>
+  <ul>
+    <li><b>Micro-alignment</b> corrects small offsets between the exposures, only where it really helps.</li>
+    <li><b>No ghosts:</b> every region comes from the one best exposure.</li>
+    <li><b>No EXIF needed</b>, and whole folders of series can be merged in one go.</li>
+  </ul>
+  <p><small>Still rough around the edges: completely white and completely black areas sometimes get the wrong brightness.</small></p>
 
   <h2>Set it up in three steps</h2>
   <ol>

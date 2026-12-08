@@ -11,9 +11,25 @@ On an HDR screen, windows, skies and lamps really shine: this is not tone mappin
 - **Viewer** – one HTML file, no build step, no server software. WebGPU with an extended-range canvas gives real HDR in
   Chrome, Edge and Brave; everything else gets a tone-mapped SDR view automatically. Spherical, cylindrical and flat pictures.
 - **Converter** – drag your `.hdr` / `.exr` panoramas into a window and get web packages (SDR base image + gain map,
-  typically 10–20 MB for a 8000–10000 px panorama), a self-contained `view.html` for each and an overview page.
-  It also merges bracketed exposures into HDR and puts a logo on the nadir.
+  typically 10–20 MB for a 8000–10000 px panorama), a self-contained `view.html` for each and an overview page,
+  and it puts a logo on the nadir.
+- **Exposure brackets → HDR by drag & drop**, with micro-alignment ([below](#hdr-from-exposure-brackets--drag-drop-done)).
 - **Plain static hosting** – copy the files to any web space with https.
+
+## HDR from exposure brackets – drag, drop, done
+
+No HDR file yet? If you have your panorama stitched once per exposure (JPG, TIFF or PNG), press **Merge brackets…**,
+drop the exposures into the window and merge. The result is a `.hdr` that lands straight in the converter.
+
+- **Micro-alignment:** small offsets between the exposures are corrected locally (optical flow), only where it really
+  helps, so moving things are left alone.
+- **No ghosts:** every region is taken from the one best exposure instead of averaging them all.
+- **No EXIF needed:** the exposure steps are estimated from the pixels, or you pick the step you shot with (0.5, 1, 2 EV …),
+  which gives the better result.
+- **Batch:** drop whole folders; files named `name_1.tif`, `name_2.tif` … (PTGui style) form one series each.
+
+> **Still rough around the edges:** completely white and completely black areas in the merged picture sometimes get the
+> wrong brightness. We will look into that; until then, check those areas.
 
 ## Quick start
 
