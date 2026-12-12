@@ -1,7 +1,7 @@
 """Builds the converter for the system this runs on (PyInstaller cannot cross-compile), tests the result and packs it.
 
     pip install -r requirements-build.txt
-    python portable/build.py                      -> release/HDRPano-Converter...
+    python portable/build.py                      -> release/HDRPano-Converter...  (+ release/HDRPano-View...exe on Windows)
 The release builds for all systems are made the same way on GitHub (.github/workflows/release.yml).
 """
 import argparse
@@ -49,6 +49,7 @@ def main():
     default = NAME + (".exe" if WINDOWS else "-macos.zip" if MAC else "-linux.tar.gz")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--asset", default=default, help="file name of the result in release/")
+    ap.add_argument("--viewer-asset", default="HDRPano-View.exe", help="Windows: file name of the viewer app in release/")
     ap.add_argument("--no-test", action="store_true")
     a = ap.parse_args()
 
@@ -78,6 +79,35 @@ def main():
     else:                                            # tar keeps the "executable" permission
         with tarfile.open(out, "w:gz") as tar:
             tar.add(program, arcname=NAME)
+    print(f"OK: {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
+    if WINDOWS:
+        build_viewer(a)
+
+
+def build_viewer(a):
+    """HDRPano-View.exe: the local viewer app (Windows; it opens Chrome / Edge as an app window)."""
+    name = "HDRPano-View"
+    work = os.path.join(BUILD, "viewer")
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--name", name,
+           "--paths", ROOT, "--paths", os.path.join(ROOT, "portable"),
+           "--add-data", os.path.join(ROOT, "viewer.html") + os.pathsep + ".",
+           "--collect-all", "tkinterdnd2", "--collect-all", "OpenEXR", "--collect-all", "imagecodecs",
+           "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "work"), "--specpath", work]
+    if run(cmd + [os.path.join(ROOT, "portable", "viewer_app.py")]):
+        sys.exit("PyInstaller failed (viewer)")
+    program = os.path.join(work, "dist", name + ".exe")
+    if not a.no_test:
+        log = os.path.join(tempfile.gettempdir(), f"{name}-selftest.log")
+        if os.path.exists(log):
+            os.remove(log)
+        code = run([program, "--selftest", os.path.join(BUILD, "test_pano.hdr")], timeout=600)
+        if os.path.exists(log):
+            sys.stdout.buffer.write(open(log, "rb").read())
+            sys.stdout.flush()
+        if code or not os.path.exists(log):
+            sys.exit(f"the built viewer failed its self test (exit code {code})")
+    out = os.path.join(RELEASE, a.viewer_asset)
+    shutil.copy2(program, out)
     print(f"OK: {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
 
 

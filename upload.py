@@ -62,7 +62,7 @@ def link_page(meta, name):
 <title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta property="og:title" content="{title}">
-<meta property="og:image" content="base.webp">
+<meta property="og:image" content="../../thumbs/{html.escape(name)}.jpg">
 <meta http-equiv="refresh" content="0; url={html.escape(target)}">
 </head><body style="background:#000;color:#ccc;font-family:system-ui,sans-serif">
 <p><a href="{html.escape(target)}" style="color:#c9a227">{title} – open HDR panorama</a></p>

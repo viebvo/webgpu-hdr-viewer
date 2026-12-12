@@ -1,8 +1,28 @@
-# The converter window
+# HDR Pano Converter and Viewer (portable)
+
+## HDRPano-View.exe - look, don't convert
+
+`HDRPano-View-windows-x64.exe` ([releases](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest)) - the local viewer for Windows (or `python portable/viewer_app.py`): one file, nothing is installed, no registry entries.
+
+* Start it: a window with a **quick preview** (thumbnails of a folder, HDR files too). Double-click = view, folders open with a double-click.
+  **File -> Open** (Ctrl+O) and **drag & drop** into the window work as usual.
+* Drop pictures / package folders onto the exe icon, or choose it yourself in Explorer under **Open with -> Choose another app**:
+  the picture opens in the viewer.
+* Shown in a Chrome / Edge app window (WebGPU + HDR), through a small server on 127.0.0.1 that ends with the window.
+  .hdr / .pic / .jpg / .png / .webp / .avif and packages are shown directly; .exr / .tif are first turned into a temporary
+  package in `%TEMP%\HDRPano-View` (reused while the file is unchanged).
+* A second start while the viewer runs hands the files to the running one.
+* `viewer.html` is the same viewer as a single page (drop files into it in Chrome).
+
+## HDRPano-Converter.exe
 
 A single program, no Python and no server needed ([releases](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest)).
 
-* Drop .hdr / .exr files (or folders with them) into the window, or onto the .exe icon.
+* Drop .hdr / .exr files (or folders with them) into the window, or onto the .exe icon. **Browse with preview…** picks them by thumbnail.
+* **Light probes** (a round picture of the whole sphere): set the picture type to *Light probe: Angular map* (e.g. from HDRShop)
+  or *Mirror ball* (a photo of a chrome ball). The viewer then opens them as a panorama to look around in; the overview
+  shows them unrolled as a 2:1 thumbnail. In the viewer, the projection button (or P) switches by hand.
+* Full 360x180 panoramas are stored as a **cube map** (about 20 % smaller, fits phones); untick it in the settings for equirectangular.
 * Settings: start EV (0 = scene values as they are, empty = automatic), max width, optional reference.hdr, output folder
   (default: `HDRPano-output` next to the .exe; settings are remembered in `HDRPano-Converter-settings.json`).
 * Every package also gets `view.html` (self-contained: double-click it in the file explorer, no server needed) and the

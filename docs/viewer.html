@@ -10,6 +10,7 @@
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block;
     touch-action: none; cursor: grab; }
   canvas.drag { cursor: grabbing; }
+  canvas.spin { cursor: crosshair; }
   #ui { position: fixed; left: 12px; bottom: 12px; width: 330px; max-width: calc(100vw - 48px);
     background: rgba(0,0,0,.6); backdrop-filter: blur(6px); padding: 10px 12px; border-radius: 8px;
     display: flex; flex-direction: column; gap: 6px; transition: opacity .3s; }
@@ -35,6 +36,12 @@
   #drop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     flex-direction: column; gap: 8px; color: #888; font-size: 15px; pointer-events: none; text-align: center; padding: 16px; }
   #drop b { color: #ddd; font-size: 20px; }
+  #drop .ok { color: #9fc79f; }
+  #drop .no { color: #d9a0a0; }
+  #toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); max-width: min(680px, 90vw); z-index: 20;
+    background: rgba(60, 20, 20, .92); color: #f2d0d0; border: 1px solid #a55; border-radius: 6px; padding: 10px 16px;
+    font-size: 14px; line-height: 1.4; display: none; }
+  #toast.show { display: block; }
   #drop.over { background: rgba(201,162,39,.12); outline: 3px dashed #c9a227; outline-offset: -12px; }
   #drop.gone { display: none; }
   .vf { color: #999; white-space: nowrap; }
@@ -91,9 +98,13 @@
 <body>
 <canvas id="c"></canvas>
 <div id="ab"></div>
-<div id="drop"><b>Drop a panorama here</b>
-  <span id="dropSub">.hdr file · or a web package (folder with pano.json, base.webp, gain.webp)<br>
-  drop both to compare original (A) and web version (B)</span></div>
+<div id="toast" role="alert"></div>
+<div id="drop"><b>Drop a panorama here – or click “Open…”</b>
+  <span id="dropSub"><span class="ok">Works: .hdr · .jpg / .png / .webp · a package folder (pano.json, base.webp, gain.webp)</span><br>
+  <span class="no">Not here: .exr and .tif – open those with HDRPano-View.exe, or convert them first</span><br>
+  drop a .hdr and its package together to compare original (A) and web version (B)
+  <span id="fileNote" class="no" hidden><br>This page was opened straight from disk: drop files, not folders
+  (for a package: select pano.json, base.webp and gain.webp together) – or use HDRPano-View.exe</span></span></div>
 <div id="loading" role="status" aria-live="polite">
   <div id="lspin"></div>
   <div id="ltext">Loading panorama…</div>
@@ -104,7 +115,7 @@
 <div id="ui">
   <button id="btnFold" title="Collapse panel" aria-label="Collapse panel" aria-expanded="true">▾</button>
   <div class="r"><button id="btnOpen">Open…</button><button id="btnMode" class="on">HDR</button>
-    <button id="btnAuto">Auto EV</button><button id="btnAB" hidden>A/B</button><button id="btnFull">⛶</button>
+    <button id="btnAuto">Auto EV</button><button id="btnProj" hidden title="Projection – click (or P) to switch: 360° panorama · mirror ball · angular map · flat">360°</button><button id="btnAB" hidden>A/B</button><button id="btnFull">⛶</button>
     <button id="btnResetView" title="Back to the start view stored in pano.json (or straight ahead)">Reset view</button></div>
   <div class="r"><label for="ev">Exposure</label><input id="ev" type="range" min="-10" max="10" step="0.1" value="0"><output id="evOut" title="Double-click to type a value">0.0</output></div>
   <div class="r"><label for="peak">Peak</label><input id="peak" type="range" min="1" max="16" step="0.5" value="12"><output id="peakOut" title="Double-click to type a value">12×</output></div>
@@ -114,9 +125,9 @@
     <span class="vf"><span id="lblFov">fov</span> <output id="fovOut" title="Double-click to type a value (degrees; flat: zoom percent)">90.0°</output></span></div>
   <div class="r"><button id="btnSaveView" hidden title="Write the current view and exposure into pano.json as the start settings">Save start view</button></div>
   <div id="info">Starting…</div>
-  <div id="help">drag: look · wheel: zoom · dbl-click/F: fullscreen · H: hide panel · B: A/B · +/−: exposure ±1 stop</div>
+  <div id="help">drag: look · right-drag: pan · wheel: zoom · dbl-click/F: fullscreen · H: hide panel · B: A/B · P: projection · +/−: exposure ±1 stop</div>
 </div>
-<input id="file" type="file" accept=".hdr,.pic,.json,.webp" multiple hidden>
+<input id="file" type="file" accept=".hdr,.pic,.json,.webp,.jpg,.jpeg,.png,.avif" multiple hidden>
 
 <script type="module">
 // ---------------------------------------------------------------------------
@@ -221,7 +232,7 @@ const S = { yaw: 0, pitch: 0, fov: 90, ev: 0, peak: store.get('peak', 12), hdr: 
 // slots: A = original (.hdr), B = web package (gain map)
 const slots = { A: null, B: null };   // { tex, bind, w, h, name, autoEV, desc }
 const SLOT_LABEL = { A: 'A · Original (.hdr)', B: 'B · Web (gain map)' };
-let hdrOK = false, device, ctx, sampler, ubo, viewPipe, decodePipe, gainPipe, mipPipe;
+let hdrOK = false, device, ctx, sampler, ubo, viewPipe, cubePipe, decodePipe, gainPipe, mipPipe;
 let statusLine = '', dirty = false;  // dirty = frame already scheduled
 
 const VS = /* wgsl */`
@@ -269,13 +280,15 @@ const MIP_WGSL = VS + /* wgsl */`
 const VIEW_WGSL = VS + /* wgsl */`
 struct U { a: vec4f, b: vec4f, c: vec4f };
 // a: yaw, pitch, tan(fovY/2), window aspect   b: exposure, peak, knee, picture aspect   c: lod, mode, hspan, vspan
-// mode 0 = spherical (equirectangular, full or partial), 1 = cylindrical, 2 = flat image
+// mode 0 = spherical (equirectangular, full or partial), 1 = cylindrical, 2 = flat image,
+//      3 = light probe as angular map (Debevec), 4 = light probe as mirror ball (photo of a chrome ball)
 //   flat:      a.x / a.y = picture position (0..1) in the middle of the window, a.z = half window height in picture heights
 //   spherical: hspan / vspan = angular size covered (rad);   cylindrical: hspan = angle covered, vspan = height / width * hspan
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pano: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
 const PI = 3.14159265358979;
+const PROBE_MX = 1.0;
 fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
   let a = abs(c);
   return sign(c) * select(1.055 * pow(a, 1.0 / 2.4) - 0.055, 12.92 * a, a <= 0.0031308);
@@ -283,7 +296,8 @@ fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
 @fragment fn fs(in: VO) -> @location(0) vec4f {
   let ndc = in.uv * 2.0 - 1.0;
   var uv = vec2f(0.0);
-  if (u.c.y > 1.5) {
+  var dir = vec3f(0.0, 0.0, -1.0);
+  if (u.c.y > 1.5 && u.c.y < 2.5) {
     uv = vec2f(u.a.x + ndc.x * u.a.z * u.a.w / u.b.w, u.a.y - ndc.y * u.a.z);
   } else {
     var d = normalize(vec3f(ndc.x * u.a.w * u.a.z, ndc.y * u.a.z, -1.0));
@@ -291,10 +305,22 @@ fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
     d = vec3f(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
     let cy = cos(u.a.x); let sy = sin(u.a.x);
     d = vec3f(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
+    dir = d;
     let lon = atan2(d.x, -d.z);
     var v0 = 0.5 - asin(clamp(d.y, -1.0, 1.0)) / u.c.w;                       // spherical
     if (u.c.y > 0.5) { v0 = 0.5 - (d.y / max(length(d.xz), 1e-6)) / u.c.w; }  // cylindrical: height ~ tan(latitude)
     uv = vec2f(lon / u.c.z + 0.5, v0);
+    if (u.c.y > 2.5) {        // light probes: the middle of the picture = straight ahead (yaw 0)
+      let q = vec3f(PROBE_MX * d.x, d.y, -d.z);
+      var pr = vec2f(0.0);
+      if (u.c.y < 3.5) {      // angular map: distance from the middle ~ angle from straight ahead
+        let r = length(q.xy);
+        pr = select(vec2f(0.0), q.xy / r * acos(clamp(q.z, -1.0, 1.0)) / PI, r > 1e-6);
+      } else {                // mirror ball: the ball's normal halves the angle between view and reflected ray
+        pr = normalize(q + vec3f(0.0, 0.0, 1.0) + vec3f(0.0, 1e-6, 0.0)).xy;
+      }
+      uv = select(vec2f(-1.0), vec2f(0.5 + 0.5 * pr.x, 0.5 - 0.5 * pr.y), length(pr) <= 1.0);
+    }
   }
   var c = vec3f(0.0);
   if (all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) { c = textureSampleLevel(pano, smp, uv, u.c.x).rgb * u.b.x; }
@@ -305,6 +331,11 @@ fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
   c = clamp(c, vec3f(0.0), vec3f(pk));
   return vec4f(enc(c.r), enc(c.g), enc(c.b), 1.0);
 }`;
+
+// cube map packages (full spheres): the same picture maths, sampled from a cube texture by direction
+const VIEW_CUBE_WGSL = VIEW_WGSL
+  .replace('var pano: texture_2d<f32>;', 'var pano: texture_cube<f32>;')
+  .replace(/var c = vec3f\(0\.0\);\n  if \(all\(uv[^\n]*\n/, 'var c = textureSampleLevel(pano, smp, dir, u.c.x).rgb * u.b.x;\n');
 
 function setInfo() {
   const lines = [statusLine];
@@ -341,7 +372,7 @@ async function initGPU() {
       vertex: { module, entryPoint: 'vs' },
       fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] } });
   };
-  viewPipe = mk(VIEW_WGSL); decodePipe = mk(DECODE_WGSL); gainPipe = mk(GAIN_WGSL); mipPipe = mk(MIP_WGSL);
+  viewPipe = mk(VIEW_WGSL); cubePipe = mk(VIEW_CUBE_WGSL); decodePipe = mk(DECODE_WGSL); gainPipe = mk(GAIN_WGSL); mipPipe = mk(MIP_WGSL);
   sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
                                    addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
   ubo = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -372,13 +403,14 @@ function makePanoTexture(W, H, pipe, entries) {
   return t;
 }
 
-function setSlot(key, tex, w, h, name, autoEV, desc) {
+function setSlot(key, tex, w, h, name, autoEV, desc, cube = 0) {    // cube: face edge in px (0 = a 2D picture)
   const other = slots[key === 'A' ? 'B' : 'A'];
+  if (!other) S.baseProj = null;
   slots[key]?.tex.destroy();
-  slots[key] = { tex, w, h, name, autoEV, desc,
-    bind: device.createBindGroup({ layout: viewPipe.getBindGroupLayout(0), entries: [
+  slots[key] = { tex, w, h, name, autoEV, desc, cube,
+    bind: device.createBindGroup({ layout: (cube ? cubePipe : viewPipe).getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: ubo } },
-      { binding: 1, resource: tex.createView() },
+      { binding: 1, resource: tex.createView(cube ? { dimension: 'cube' } : {}) },
       { binding: 2, resource: sampler }] }) };
   if (!other) {   // first image: set exposure and view; keep them when adding the comparison
     if (!S.projSet) autoProjection(w, h);
@@ -386,6 +418,8 @@ function setSlot(key, tex, w, h, name, autoEV, desc) {
     applyUrlEV();
     document.title = name + ' – HDR Pano Viewer';
   }
+  if (!other && !S.projSet) autoProjection(w, h);
+  if (!S.baseProj) S.baseProj = { proj: S.proj, hspan: S.hspan, vspan: S.vspan };
   S.active = key;
   dropEl.classList.add('gone');
   statusLine = hdrOK ? 'HDR output active' : 'SDR fallback';
@@ -401,13 +435,64 @@ async function loadHDR(buf, name, key = 'A') {
   const img = decodeRGBE(buf);
   const ms = performance.now() - t0;
   const rgbe = device.createTexture({ size: [img.width, img.height], format: 'rgba8uint',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: rgbe }, img.data, { bytesPerRow: img.width * 4 }, [img.width, img.height]);
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+  {  // clear it on the GPU first: otherwise the band uploads below make the browser clear it through one huge buffer
+    const enc = device.createCommandEncoder();
+    enc.beginRenderPass({ colorAttachments: [{ view: rgbe.createView(), loadOp: 'clear', storeOp: 'store',
+                                               clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }).end();
+    device.queue.submit([enc.finish()]);
+  }
+  // in bands: one upload of a big picture (14000 x 7000 = 392 MB) is over the GPU's buffer limit (often 256 MB)
+  const band = Math.max(1, Math.floor((64 << 20) / (img.width * 4)));
+  for (let y = 0; y < img.height; y += band) {
+    const rows = Math.min(band, img.height - y);
+    device.queue.writeTexture({ texture: rgbe, origin: [0, y] }, img.data.subarray(y * img.width * 4, (y + rows) * img.width * 4),
+      { bytesPerRow: img.width * 4 }, [img.width, rows]);
+  }
   const tex = makePanoTexture(img.width, img.height, decodePipe, [{ binding: 0, resource: rgbe.createView() }]);
   device.queue.onSubmittedWorkDone().then(() => rgbe.destroy());
   const st = rgbeStats(img);
   setSlot(key, tex, img.width, img.height, name, st.autoEV,
     `${name} · ${img.width}×${img.height} · ${mb(buf.byteLength)} · max ${st.max.toFixed(1)} · ${ms.toFixed(0)} ms`);
+}
+
+function bitmapTexture(bmp) {
+  const t = device.createTexture({ size: [bmp.width, bmp.height], format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: t }, [bmp.width, bmp.height]);
+  bmp.close();
+  return t;
+}
+
+// cube map package -> rgba16float cube texture with mips. Atlas: 3 x 2 cells (+X -X +Y / -Y +Z -Z), face + pad around.
+async function makeCubeTexture(meta, baseBlob, gainBlob, gu) {
+  const { face, pad = 0 } = meta.cube, cell = face + 2 * pad;
+  const coarse = matchMedia('(pointer: coarse)').matches;                 // phones / tablets: spare the graphics memory
+  const F = Math.min(face, device.limits.maxTextureDimension2D, coarse ? 2048 : 1e9);
+  const opt = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+  const [atlasB, atlasG] = await Promise.all([createImageBitmap(baseBlob, opt), gainBlob ? createImageBitmap(gainBlob, opt) : null]);
+  const levels = Math.floor(Math.log2(F)) + 1;
+  const tex = device.createTexture({ size: [F, F, 6], format: 'rgba16float', mipLevelCount: levels,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+  const lv = (layer, level) => tex.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 });
+  const cut = (bmp, i) => createImageBitmap(bmp, (i % 3) * cell + pad, Math.floor(i / 3) * cell + pad, face, face,
+    F < face ? { ...opt, resizeWidth: F, resizeHeight: F, resizeQuality: 'high' } : opt);
+  for (let i = 0; i < 6; i++) {
+    const b = bitmapTexture(await cut(atlasB, i));
+    const g = atlasG ? bitmapTexture(await cut(atlasG, i)) : neutralGain();
+    const enc = device.createCommandEncoder();
+    const pass = (pl, ents, view) => {
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+      p.setPipeline(pl); p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: ents })); p.draw(3); p.end();
+    };
+    pass(gainPipe, [{ binding: 0, resource: b.createView() }, { binding: 1, resource: g.createView() }, { binding: 2, resource: { buffer: gu } }], lv(i, 0));
+    for (let l = 1; l < levels; l++) pass(mipPipe, [{ binding: 0, resource: lv(i, l - 1) }, { binding: 1, resource: sampler }], lv(i, l));
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    b.destroy(); if (atlasG) g.destroy();
+  }
+  atlasB.close(); atlasG?.close();
+  return { tex, F };
 }
 
 async function imageToTexture(blob) {
@@ -420,29 +505,48 @@ async function imageToTexture(blob) {
 }
 
 // meta: parsed pano.json; baseBlob/gainBlob: image blobs
+// an ordinary (LDR) picture: base only. The gain pass then runs with a gain of 0 stops, i.e. the picture as it is.
+const ldrMeta = (m) => !m.gain;
+let flatGain = null;
+function neutralGain() {
+  if (!flatGain) {
+    flatGain = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: flatGain }, new Uint8Array([0, 0, 0, 255]), { bytesPerRow: 4 }, [1, 1]);
+  }
+  return flatGain;
+}
+
 async function loadPackage(meta, baseBlob, gainBlob) {
   if (meta.format !== 'hdrpano-gainmap') throw new Error('pano.json: unknown format ' + meta.format);
   statusLine = `Decoding ${meta.title || 'package'}…`; setInfo(); await tick();
   const t0 = performance.now();
-  const [base, gain] = await Promise.all([imageToTexture(baseBlob), imageToTexture(gainBlob)]);
-  const W = base.width, H = base.height;
-  if (gain.width !== W || gain.height !== H) throw new Error('base and gain map sizes differ');
+  const ldr = ldrMeta(meta) || !gainBlob;
   const gu = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(gu, 0, new Float32Array([meta.gainMin, meta.gainMax, meta.gamma, meta.offset,
+  device.queue.writeBuffer(gu, 0, new Float32Array(ldr ? [0, 0, 1, 0, 0, 0, 0, 0] : [meta.gainMin, meta.gainMax, meta.gamma, meta.offset,
                                                     meta.exposure, 0, 0, 0]));
-  const tex = makePanoTexture(W, H, gainPipe, [
-    { binding: 0, resource: base.createView() }, { binding: 1, resource: gain.createView() },
-    { binding: 2, resource: { buffer: gu } }]);
-  device.queue.onSubmittedWorkDone().then(() => { base.destroy(); gain.destroy(); gu.destroy(); });
+  let tex, W, H, cube = 0;
+  if (meta.cube) {
+    const c = await makeCubeTexture(meta, baseBlob, ldr ? null : gainBlob, gu);
+    tex = c.tex; cube = c.F; W = meta.width; H = meta.height;
+    gu.destroy();
+  } else {
+    const [base, gain] = await Promise.all([imageToTexture(baseBlob), ldr ? neutralGain() : imageToTexture(gainBlob)]);
+    W = base.width; H = base.height;
+    if (!ldr && (gain.width !== W || gain.height !== H)) throw new Error('base and gain map sizes differ');
+    tex = makePanoTexture(W, H, gainPipe, [
+      { binding: 0, resource: base.createView() }, { binding: 1, resource: gain.createView() },
+      { binding: 2, resource: { buffer: gu } }]);
+    device.queue.onSubmittedWorkDone().then(() => { base.destroy(); if (!ldr) gain.destroy(); gu.destroy(); });
+  }
   const ms = performance.now() - t0;
   const err = meta.stats ? ` · err ${meta.stats.errMeanStops}/${meta.stats.errP99Stops} st` : '';
   setProjection(meta);
   // viewExposure = author's intended exposure (null -> automatic = encoding exposure)
   const preset = typeof meta.viewExposure === 'number';
-  const defEV = preset ? meta.viewExposure : meta.exposure;
+  const defEV = preset ? meta.viewExposure : ldr ? 0 : meta.exposure;
   setSlot('B', tex, W, H, meta.title || 'package', defEV,
-    `${meta.title} · ${W}×${H}${projLabel()} · ${mb(baseBlob.size + gainBlob.size)}${err} · ${ms.toFixed(0)} ms` +
-    (preset ? ` · EV preset ${defEV}` : ''));
+    `${meta.title} · ${cube ? `cube 6×${cube}` : `${W}×${H}`}${projLabel()}${ldr ? ' · LDR' : ''} · ${mb(baseBlob.size + (ldr ? 0 : gainBlob.size))}${err} · ${ms.toFixed(0)} ms` +
+    (preset ? ` · EV preset ${defEV}` : ''), cube);
   if (preset) {   // applies to the A/B reference too
     if (slots.A) slots.A.autoEV = defEV;
     S.ev = defEV;
@@ -472,30 +576,55 @@ async function filesFromDrop(dt) {
   const items = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
   if (!items.length) return [...dt.files];
   const out = [];
-  const walk = async (entry) => {
-    if (entry.isFile) { out.push(await new Promise((res, rej) => entry.file(res, rej))); return; }
+  const walk = async (entry, dir) => {
+    if (entry.isFile) { out.push({ file: await new Promise((res, rej) => entry.file(res, rej)), dir }); return; }
     const reader = entry.createReader();
     for (;;) {
       const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
       if (!batch.length) break;
-      for (const e of batch) await walk(e);
+      for (const e of batch) await walk(e, dir + '/' + entry.name);
     }
   };
-  for (const e of items) await walk(e);
-  return out;
+  for (const e of items) await walk(e, '');
+  return pickDropped(out);
+}
+// A dropped folder may hold more than one package (e.g. the converter's "before-nadir" backup inside a package):
+// only the files next to the topmost pano.json count, otherwise the pieces of two packages get mixed up.
+function pickDropped(list) {
+  const pkgs = list.filter((x) => x.file.name.toLowerCase() === 'pano.json');
+  if (!pkgs.length) return list.filter((x) => x.dir.split('/').length <= 2).map((x) => x.file);    // loose files (+ one folder level)
+  const depth = (d) => d.split('/').length;
+  const top = pkgs.reduce((a, b) => (depth(b.dir) < depth(a.dir) ? b : a)).dir;
+  return list.filter((x) => x.dir === top).map((x) => x.file);
+}
+
+let toastTimer = 0;
+function toast(msg) {                  // a message that cannot be missed (the panel may be collapsed)
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 9000);
 }
 
 async function loadFiles(files) {
+  $('toast').classList.remove('show');
+  if (!device) {                                       // WebGPU missing: say so instead of failing somewhere inside
+    toast('This browser window has no WebGPU, so nothing can be shown here. Open the page in a current Chrome or Edge.');
+    return;
+  }
   S.projSet = false;
   try {
     const byName = new Map(files.map((f) => [f.name.toLowerCase(), f]));
     const json = files.find((f) => f.name.toLowerCase().endsWith('.json'));
+    // a new picture replaces what is shown; only a .hdr dropped together with a package is an A/B comparison
+    const hdrs = files.filter((f) => /\.(hdr|pic)$/i.test(f.name));
+    const ab = (json && hdrs.length) || hdrs.length > 1;
+    if (!ab && files.some((f) => /\.(hdr|pic|json|jpe?g|png|webp|avif)$/i.test(f.name)))
+      for (const k of ['A', 'B']) if (slots[k]) { slots[k].tex.destroy(); slots[k] = null; }
     let refName = null;
     if (json) {
       const meta = JSON.parse(await json.text());
       const base = byName.get((meta.base || 'base.webp').toLowerCase());
-      const gain = byName.get((meta.gain || 'gain.webp').toLowerCase());
-      if (!base || !gain) throw new Error(`package incomplete: need ${meta.base} and ${meta.gain} next to pano.json`);
+      const gain = ldrMeta(meta) ? null : byName.get(meta.gain.toLowerCase());
+      if (!base || (!gain && !ldrMeta(meta))) throw new Error(`package incomplete: need ${meta.base}${ldrMeta(meta) ? '' : ' and ' + meta.gain} next to pano.json`);
       refName = meta.reference ? meta.reference.toLowerCase() : null;
       const ref = refName && byName.get(refName);
       if (ref) await loadHDR(await ref.arrayBuffer(), `${meta.title} (reference)`, 'A');
@@ -505,9 +634,20 @@ async function loadFiles(files) {
       const n = f.name.toLowerCase();
       if ((n.endsWith('.hdr') || n.endsWith('.pic')) && n !== refName) await loadHDR(await f.arrayBuffer(), f.name, 'A');
     }
-    if (!json && !files.some((f) => /\.(hdr|pic)$/i.test(f.name)))
-      throw new Error('nothing to show – drop a .hdr file or a package folder (pano.json + base.webp + gain.webp)');
-  } catch (e) { statusLine = 'Error: ' + e.message; setInfo(); console.error(e); }
+    const plain = !json && files.find((f) => /\.(jpe?g|png|webp|avif)$/i.test(f.name));
+    if (plain && !files.some((f) => /\.(hdr|pic)$/i.test(f.name))) {            // an ordinary picture: shown as it is (LDR)
+      const img = await createImageBitmap(plain); const w = img.width, h = img.height; img.close();
+      await loadPackage({ format: 'hdrpano-gainmap', gain: null, title: plain.name, width: w, height: h,
+                          projection: Math.abs(w - 2 * h) <= 2 ? 'spherical' : 'flat' }, plain, null);
+    } else if (!json && files.some((f) => /\.(exr|tiff?)$/i.test(f.name)) && !files.some((f) => /\.(hdr|pic)$/i.test(f.name)))
+      throw new Error('.exr and .tif files cannot be shown in the browser directly. Open them with HDRPano-View.exe '
+                      + '(it converts them on the fly), or convert them with the converter first.');
+    else if (!json && !files.some((f) => /\.(hdr|pic)$/i.test(f.name)))
+      throw new Error('nothing to show – drop a .hdr file, a picture or a package folder (pano.json + base.webp + gain.webp)');
+  } catch (e) {
+    statusLine = 'Error: ' + e.message; setInfo(); console.error(e); toast(e.message);
+    if (!anySlot()) { dropEl.classList.remove('gone'); redraw(); }      // nothing left to show: the drop hint again
+  }
 }
 
 // --- loading screen --------------------------------------------------------
@@ -559,9 +699,9 @@ function cleanAddress() {
 async function loadEmbedded() {
   try {
     const E = window.__PANO__;
-    loadingUI('Preparing HDR image…', (E.meta && E.meta.title) || '', null);
+    loadingUI('Preparing panorama…', (E.meta && E.meta.title) || '', null);
     const toBlob = async (u) => (await fetch(u)).blob();
-    const [base, gain] = await Promise.all([toBlob(E.base), toBlob(E.gain)]);
+    const [base, gain] = await Promise.all([toBlob(E.base), E.gain ? toBlob(E.gain) : null]);
     await tick();
     await loadPackage(E.meta, base, gain);
     if (!/^Error/.test(statusLine)) {
@@ -599,19 +739,23 @@ async function loadURL(url, withRef) {
     };
     if (isPkg) {
       const meta = await (await fetch(abs).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${abs}`); return r; })).json();
-      if (meta.sizes) expected = (meta.sizes.base || 0) + (meta.sizes.gain || 0);
+      if (meta.sizes) expected = (meta.sizes.base || 0) + (ldrMeta(meta) ? 0 : meta.sizes.gain || 0);
       setProjection(meta);
-      const [base, gain] = await Promise.all([
-        fetchBlob(guard(new URL(meta.base, abs)), progress('base')), fetchBlob(guard(new URL(meta.gain, abs)), progress('gain'))]);
+      const [base, gain] = await Promise.all([fetchBlob(guard(new URL(meta.base, abs)), progress('base')),
+        ldrMeta(meta) ? null : fetchBlob(guard(new URL(meta.gain, abs)), progress('gain'))]);
       if (withRef && meta.reference)
         await loadHDR(await (await fetchBlob(guard(new URL(meta.reference, abs)), progress('ref'))).arrayBuffer(),
                       `${meta.title} (reference)`, 'A');
-      loadingUI('Preparing HDR image…', meta.title || '', 1);
+      loadingUI('Preparing panorama…', meta.title || '', 1);
       await tick();
       await loadPackage(meta, base, gain);
+    } else if (/\.(jpe?g|png|webp|avif)$/i.test(abs.pathname)) {        // an ordinary picture (local viewer app)
+      const blob = await fetchBlob(abs, progress('img'));
+      loadingUI('Preparing panorama…', '', 1); await tick();
+      await loadFiles([new File([blob], decodeURIComponent(abs.pathname.split('/').pop()), { type: blob.type })]);
     } else {
       const buf = await (await fetchBlob(abs, progress('hdr'))).arrayBuffer();
-      loadingUI('Preparing HDR image…', '', 1); await tick();
+      loadingUI('Preparing panorama…', '', 1); await tick();
       await loadHDR(buf, abs.pathname.split('/').pop(), 'A');
     }
     if (!/^Error/.test(statusLine)) {
@@ -637,12 +781,37 @@ function setProjection(meta) {
   const kind = (meta && meta.projection) || 'spherical';
   const W = (meta && meta.width) || 2, H = (meta && meta.height) || 1;
   if (kind === 'flat') S.proj = 'flat';
+  else if (kind === 'angular' || kind === 'mirror') { S.proj = kind; S.hspan = 2 * Math.PI; S.vspan = Math.PI; }   // light probes
   else {
     S.hspan = clampN(+(meta && meta.hfov) || 360, 5, 360) * D2R;
     if (kind === 'cylindrical') { S.proj = 'cyl'; S.vspan = (H / W) * S.hspan; }          // height ~ tan(latitude), in units of the width
     else { S.proj = 'sph'; S.vspan = clampN(+(meta && meta.vfov) || (meta && meta.hfov ? meta.hfov * H / W : 180), 5, 180) * D2R; }
   }
   S.aspect = W / H; S.projSet = true;
+}
+// projections the button can switch through (lightprobes etc.); the picture's own type comes first
+const PROJ_NAMES = { sph: '360°', cyl: 'Cylinder', flat: 'Flat', angular: 'Angular map', mirror: 'Mirror ball' };
+const isProbe = () => S.proj === 'angular' || S.proj === 'mirror';
+function projChoices() {
+  const s = slots[S.active];
+  if (!s || s.cube) return [];
+  const base = S.baseProj ? S.baseProj.proj : S.proj, out = [base];
+  if (Math.abs(s.w - 2 * s.h) <= 2) out.push('sph');
+  out.push('mirror', 'angular', 'flat');
+  return [...new Set(out)];
+}
+function setProj(p) {
+  if (!S.baseProj) S.baseProj = { proj: S.proj, hspan: S.hspan, vspan: S.vspan };
+  if (p === S.baseProj.proj) { S.proj = p; S.hspan = S.baseProj.hspan; S.vspan = S.baseProj.vspan; }
+  else { S.proj = p; if (p !== 'flat') { S.hspan = 2 * Math.PI; S.vspan = Math.PI; } }
+  S.yaw = 0; S.pitch = 0; S.fov = defaultFov(); S.zoom = 1; S.cx = 0.5; S.cy = 0.5;
+  for (const k of ['A', 'B']) { const s = slots[k]; if (s) s.desc = s.desc.replace(/ · (flat|cylindrical [\d.]+°|partial [^·]+|mirror ball|angular map)(?= ·|$)/, '') ; }
+  syncUI(); setInfo(); redraw();
+}
+function cycleProj() {
+  const c = projChoices();
+  if (c.length < 2) return;
+  setProj(c[(c.indexOf(S.proj) + 1) % c.length]);
 }
 function autoProjection(w, h) {              // a dropped .hdr: 2:1 = full sphere, anything else = a normal picture
   if (Math.abs(w - 2 * h) <= 2) { S.proj = 'sph'; S.hspan = 2 * Math.PI; S.vspan = Math.PI; } else S.proj = 'flat';
@@ -658,6 +827,8 @@ function flatHalf() {                        // half window height in picture he
 }
 function projLabel() {
   if (S.proj === 'flat') return ' · flat';
+  if (S.proj === 'mirror') return ' · mirror ball';
+  if (S.proj === 'angular') return ' · angular map';
   if (S.proj === 'cyl') return ` · cylindrical ${+(S.hspan / D2R).toFixed(1)}°`;
   return isFull360() && S.vspan >= Math.PI - 1e-3 ? '' : ` · partial ${+(S.hspan / D2R).toFixed(1)}°×${+(S.vspan / D2R).toFixed(1)}°`;
 }
@@ -667,7 +838,7 @@ function clampView() {
   S.fov = clampN(S.fov, 15, 120);
   const t = Math.tan(S.fov * Math.PI / 360), asp = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
   if (!isFull360()) { const m = Math.max(0, S.hspan / 2 - Math.atan(t * asp)); S.yaw = clampN(S.yaw, -m, m); }
-  const pmax = (S.proj === 'sph' && S.vspan >= Math.PI - 1e-3) ? 1.55 : Math.max(0, coverV() / 2 - S.fov * Math.PI / 360);
+  const pmax = ((S.proj === 'sph' && S.vspan >= Math.PI - 1e-3) || isProbe()) ? 1.55 : Math.max(0, coverV() / 2 - S.fov * Math.PI / 360);
   S.pitch = clampN(S.pitch, -pmax, pmax);
 }
 function applyView(v) {
@@ -717,13 +888,13 @@ function frame() {
         lod, 2, 0, 0]));
     } else {
       const t = Math.tan(S.fov * Math.PI / 360);
-      const lod = Math.log2((2 * t / h) / (S.hspan / s.w));
+      const lod = Math.log2((2 * t / h) / (s.cube ? 2 / s.cube : S.hspan / s.w));      // cube: a texel spans 2/face rad in the middle
       device.queue.writeBuffer(ubo, 0, new Float32Array([
         S.yaw, S.pitch, t, w / h,
         Math.pow(2, S.ev), peak, peak * 0.5, 0,
-        lod, S.proj === 'cyl' ? 1 : 0, S.hspan, S.vspan]));
+        lod, { cyl: 1, angular: 3, mirror: 4 }[S.proj] || 0, S.hspan, S.vspan]));
     }
-    pass.setPipeline(viewPipe); pass.setBindGroup(0, s.bind); pass.draw(3);
+    pass.setPipeline(s.cube && S.proj !== 'flat' ? cubePipe : viewPipe); pass.setBindGroup(0, s.bind); pass.draw(3);
   }
   pass.end();
   device.queue.submit([enc.finish()]);
@@ -739,6 +910,9 @@ function syncUI() {
   const b = $('btnMode'); b.textContent = S.hdr ? 'HDR' : 'SDR'; b.classList.toggle('on', S.hdr);
   b.title = hdrOK ? 'Toggle HDR / SDR comparison' : 'HDR not available on this browser/display';
   $('btnAB').textContent = S.active === 'A' ? 'A → B' : 'B → A';
+  const pc = projChoices();
+  $('btnProj').hidden = pc.length < 2;
+  $('btnProj').textContent = PROJ_NAMES[S.proj] || S.proj;
   $('btnAuto').textContent = presetEV ? 'Reset EV' : 'Auto EV';
   $('btnAuto').title = presetEV ? 'Back to the exposure preset stored in pano.json' : 'Automatic exposure (log-average to mid grey)';
 }
@@ -785,6 +959,7 @@ makeEditable($('pitchOut'), { id: 'tilt', get min() { return isFlat() ? 0 : -88.
   () => isFlat() ? S.cy * 100 : S.pitch / D2R, (v) => { if (isFlat()) S.cy = v / 100; else S.pitch = v * D2R; });
 makeEditable($('fovOut'), { id: 'fov', get min() { return isFlat() ? 5 : 15; }, get max() { return isFlat() ? 6400 : 120; }, disabled: false },
   () => isFlat() ? S.zoom * 100 : S.fov, (v) => { if (isFlat()) S.zoom = v / 100; else S.fov = v; });
+$('btnProj').addEventListener('click', cycleProj);
 $('btnResetView').addEventListener('click', () => { applyView(presetView); redraw(); });
 
 // "Save start view": only offered when the page was opened from the converter's local preview (?save=<secret>)
@@ -836,6 +1011,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'f') toggleFull();
   else if (k === 'h') $('ui').classList.toggle('hidden');
   else if (k === 'b' || k === ' ') toggleAB();
+  else if (k === 'p') cycleProj();
   else if (k === 'arrowleft') nudge(-1, 0);
   else if (k === 'arrowright') nudge(1, 0);
   else if (k === 'arrowup') nudge(0, 1);
@@ -847,11 +1023,46 @@ addEventListener('keydown', (e) => {
 // drag to look (grab style), wheel / pinch to zoom
 const pointers = new Map();
 let pinchDist = 0;
+// right button: the view turns towards where the mouse is held, the further from the start point the faster;
+// letting go slows it down softly (like PTGui / krpano)
+let spin = null, spinLast = 0;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());   // no "save image" of a cut-out without HDR
+function spinStep(now) {
+  if (!spin) return;
+  const dt = Math.min(0.05, (now - spinLast) / 1000 || 0); spinLast = now;
+  const hgt = canvas.clientHeight || 1, dead = 0.01;
+  const off = (v) => (Math.abs(v) < dead ? 0 : v - Math.sign(v) * dead);
+  const want = spin.held ? [off((spin.x - spin.x0) / hgt), off((spin.y - spin.y0) / hgt)] : [0, 0];
+  const k = 1 - Math.exp(-dt / (spin.held ? 0.08 : 0.25));            // soft start, softer stop
+  spin.vx += (want[0] - spin.vx) * k; spin.vy += (want[1] - spin.vy) * k;
+  if (!spin.held && Math.hypot(spin.vx, spin.vy) < 1e-4) { spin = null; return; }
+  const rate = 3 * dt;                                                   // half a screen off centre: 1.5 screen heights per second
+  if (S.proj === 'flat') {
+    const per = 2 * flatHalf();
+    S.cx += spin.vx * rate * per / pictureAspect(); S.cy += spin.vy * rate * per;
+  } else {
+    const view = 2 * Math.tan(S.fov * Math.PI / 360);
+    S.yaw += spin.vx * rate * view;
+    S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch - spin.vy * rate * view));
+  }
+  redraw();
+  requestAnimationFrame(spinStep);
+}
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 2 && e.pointerType === 'mouse') {
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not a live pointer */ }
+    const was = spin;
+    spin = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, held: true,
+             vx: was ? was.vx : 0, vy: was ? was.vy : 0 };
+    canvas.classList.add('spin');
+    if (!was) { spinLast = performance.now(); requestAnimationFrame(spinStep); }
+    return;
+  }
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   canvas.classList.add('drag');
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (spin && spin.held && e.pointerId === spin.id) { spin.x = e.clientX; spin.y = e.clientY; return; }
   const prev = pointers.get(e.pointerId);
   if (!prev) return;
   const cur = { x: e.clientX, y: e.clientY };
@@ -873,7 +1084,9 @@ canvas.addEventListener('pointermove', (e) => {
   S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch + (cur.y - prev.y) * anglePerPx));
   redraw();
 });
-const endPointer = (e) => { pointers.delete(e.pointerId); pinchDist = 0; if (!pointers.size) canvas.classList.remove('drag'); };
+const endPointer = (e) => {
+  if (spin && e.pointerId === spin.id && (e.type !== 'pointerup' || e.button === 2)) { spin.held = false; canvas.classList.remove('spin'); return; }
+  pointers.delete(e.pointerId); pinchDist = 0; if (!pointers.size) canvas.classList.remove('drag'); };
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', (e) => {
@@ -890,7 +1103,27 @@ addEventListener('dragleave', (e) => { if (!e.relatedTarget) { dropEl.classList.
 addEventListener('drop', async (e) => {
   e.preventDefault(); dropEl.classList.remove('over');
   if (anySlot()) dropEl.classList.add('gone');
-  loadFiles(await filesFromDrop(e.dataTransfer));
+  // read everything we may need NOW: the drop data is gone after the first await
+  const dt = e.dataTransfer, plain = [...dt.files];
+  const dirs = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter((x) => x && x.isDirectory).map((x) => x.name);
+  let files;
+  if (!dirs.length) files = plain;                     // only files: take them as they are (works everywhere, also file://)
+  else try {
+    files = await Promise.race([filesFromDrop(dt),
+      new Promise((res, rej) => setTimeout(() => rej(new Error('reading the folder took too long')), 8000))]);
+  }
+  catch (err) {
+    // a page opened from disk (file://): Chrome refuses to read dropped folders this way - single files still work
+    console.warn('folder reading failed, using the plain file list', err);
+    if (dirs.length) {
+      toast(`Folders cannot be dropped into a page opened from disk (${dirs.join(', ')}). Open the folder and drop its files `
+            + '(pano.json, base.webp, gain.webp) together, use "Open…", or use HDRPano-View.exe.');
+      return;
+    }
+    files = plain;
+  }
+  if (!files.length) { toast('Nothing could be read from what was dropped. Try "Open…" instead.'); return; }
+  loadFiles(files);
 });
 
 new ResizeObserver(redraw).observe(canvas);
@@ -934,6 +1167,7 @@ if (VIEWER_CFG.frameProtection.enabled && framedByForeign()) {
   throw new Error('framed by a foreign site');   // stops this module: nothing is loaded
 }
 
+if (location.protocol === 'file:') $('fileNote').hidden = false;   // the browser cannot read dropped folders here
 initGPU().then(() => {
   redraw();
   const q = new URLSearchParams(location.search);

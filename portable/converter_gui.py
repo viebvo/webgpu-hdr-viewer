@@ -1,6 +1,7 @@
 """HDR Pano Converter - portable drag & drop window around convert.py.
 
 Drop .hdr / .exr files (or folders with them) into the window, or drop them onto the .exe icon.
+Ordinary pictures (.jpg / .png / .tif / .webp) become LDR packages (no gain map).
 Each file becomes a web package  <output>/<name>/{pano.json, base.webp, gain.webp, view.html}.
 
 * view.html     self-contained viewer of that package: double-click it in the file explorer, no server needed.
@@ -39,6 +40,7 @@ APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path
 RES_DIR = getattr(sys, "_MEIPASS", None) or os.path.dirname(APP_DIR)       # where viewer.html lives
 if not FROZEN:
     sys.path.insert(0, os.path.dirname(APP_DIR))                            # project root: convert.py
+    sys.path.insert(0, APP_DIR)                                             # portable/: quickbrowse.py
 elif sys.platform == "darwin":       # nothing may be written into an .app bundle: settings and results go to Documents
     APP_DIR = os.path.join(os.path.expanduser("~"), "Documents", "HDR Pano Converter")
     os.makedirs(APP_DIR, exist_ok=True)
@@ -55,7 +57,7 @@ from tkinter import filedialog, messagebox, ttk  # noqa: E402
 from tkinter.scrolledtext import ScrolledText  # noqa: E402
 from tkinterdnd2 import DND_FILES, TkinterDnD  # noqa: E402
 
-EXTS = (".hdr", ".pic", ".exr")
+EXTS = (".hdr", ".pic", ".exr") + convert.LDR_EXTS
 SETTINGS = os.path.join(APP_DIR, "HDRPano-Converter-settings.json")
 BRACKET_EXTS = (".jpg", ".jpeg", ".tif", ".tiff", ".png")
 WIDTHS = ["original", "10000", "8192", "6000", "4096", "2048"]
@@ -90,6 +92,10 @@ def type_label(m):
     k = m.get("projection", "spherical")
     if k == "flat":
         return "Flat"
+    if k == "angular":
+        return "Light probe (angular map)"
+    if k == "mirror":
+        return "Light probe (mirror ball)"
     h = m.get("hfov") or 360
     if k == "cylindrical":
         return f"Cylinder {h:g}°"
@@ -222,11 +228,13 @@ def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=
     dropped = False
     if proj is not KEEP:
         kind, hf, vf = convert.normalize_projection(proj, hfov, vfov, m["width"], m["height"])
+        if m.get("cube") and not (kind == "spherical" and hf >= 359.99 and vf >= 179.99):
+            raise ValueError("this package is a cube map (a full 360x180 sphere) - convert the picture again to give it another type")
         old = m.get("projection", "spherical")
         m["projection"] = kind
         m.pop("hfov", None)
         m.pop("vfov", None)
-        if kind != "flat":
+        if kind not in convert.NO_ANGLES:
             m["hfov"] = hf
         if kind == "spherical":
             m["vfov"] = vf
@@ -262,8 +270,8 @@ def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=
 
 def describe(pkg, seconds=None):
     m = read_meta(pkg)
-    mb = (m["sizes"]["base"] + m["sizes"]["gain"]) / 1e6
-    st = m.get("stats", {})
+    mb = (m["sizes"]["base"] + m["sizes"].get("gain", 0)) / 1e6
+    st = m.get("stats") or {}
     ev = m.get("viewExposure")
     v = m.get("view")
     view = ""
@@ -271,8 +279,10 @@ def describe(pkg, seconds=None):
         view = f" · view {v['yaw']:g}°/{v['pitch']:g}°/{v['fov']:g}°"
     elif isinstance(v, dict) and "zoom" in v:
         view = f" · view zoom {v['zoom']:g}"
-    s = (f"{m['width']}x{m['height']} · {type_label(m)} · {mb:.1f} MB · error {st.get('errMeanStops', 0):.3f}/"
-         f"{st.get('errP99Stops', 0):.3f} stops · start EV {'auto' if ev is None else f'{ev:g}'}{view}")
+    quality = (f"error {st.get('errMeanStops', 0):.3f}/{st.get('errP99Stops', 0):.3f} stops" if m.get("gain")
+               else "LDR (no gain map)")
+    s = (f"{m['width']}x{m['height']} · {type_label(m)} · {mb:.1f} MB · {quality}"
+         f" · start EV {'auto' if ev is None else f'{ev:g}'}{view}")
     return s + (f" · {seconds:.0f} s" if seconds is not None else "")
 
 
@@ -294,7 +304,9 @@ def make_view_html(pkg):
         with open(os.path.join(pkg, name), "rb") as f:
             return "data:image/webp;base64," + base64.b64encode(f.read()).decode("ascii")
 
-    payload = json.dumps(dict(meta=read_meta(pkg), base=data_url("base.webp"), gain=data_url("gain.webp")),
+    meta = read_meta(pkg)
+    payload = json.dumps(dict(meta=meta, base=data_url(meta.get("base") or "base.webp"),
+                              gain=data_url(meta["gain"]) if meta.get("gain") else None),
                          ensure_ascii=False).replace("</", "<\\/")
     v = v.replace("<!doctype html>", "<!doctype html>\n<!-- " + viewer_tag() + " -->", 1)
     v = v.replace(head_end, "<script>document.documentElement.classList.add('loading-src');</script>\n" + head_end, 1)
@@ -956,6 +968,8 @@ class DefaultsDialog(tk.Toplevel):
         ttk.Label(f, text="larger images are scaled down", style="Hint.TLabel").grid(row=1, column=2, sticky="w")
         ttk.Checkbutton(f, text="Keep reference.hdr for the A/B preview (large file)", variable=app.v_ref).grid(
             row=2, column=0, columnspan=3, sticky="w", pady=5)
+        ttk.Checkbutton(f, text="Store full 360° panoramas as a cube map (about 25 % smaller, also fits phones)",
+                        variable=app.v_cube).grid(row=99, column=0, columnspan=3, sticky="w", pady=5)
         wk = ttk.Frame(f)
         wk.grid(row=2, column=2, sticky="e")
         ttk.Label(wk, text="Parallel conversions").pack(side="left")
@@ -1378,6 +1392,7 @@ class App:
         self.v_ev = tk.StringVar(value="0")
         self.v_width = tk.StringVar(value="8192")
         self.v_ref = tk.BooleanVar(value=False)
+        self.v_cube = tk.BooleanVar(value=True)
         self.v_nadir = tk.StringVar(value="")
         self.v_workers = tk.StringVar(value=str(default_workers()))
         self.v_thumb = tk.StringVar(value="96")          # width of the little picture in the list (0 = none)
@@ -1413,6 +1428,7 @@ class App:
         top = self._top = ttk.Frame(r, padding=(10, 10, 10, 4))
         top.pack(fill="x")
         ttk.Button(top, text="＋  Add images…", style="Primary.TButton", command=self.choose_files).pack(side="left")
+        ttk.Button(top, text="Browse with preview…", command=self.browse_preview).pack(side="left", padx=(6, 0))
         ttk.Button(top, text="Merge brackets…", command=lambda: MergeDialog(self)).pack(side="left", padx=(6, 0))
         ttk.Label(top, text="    Save to").pack(side="left")
         ent = ttk.Entry(top, textvariable=self.v_out)
@@ -1452,7 +1468,7 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.bar.attach(self.tree)
-        self.empty_text = "Drop images here\n.hdr · .exr · folders\n\nor use  ＋ Add images…"
+        self.empty_text = "Drop images here\n.hdr · .exr · folders\n.jpg · .png · .tif as LDR (no gain map)\n\nor use  ＋ Add images…"
         self.empty = tk.Label(self.tree, text=self.empty_text,
                               font=("Segoe UI", 13), fg="#888888", bg="white", justify="center")
         self.empty.place(relx=0.5, rely=0.45, anchor="center")
@@ -1501,6 +1517,13 @@ class App:
         self.rb = []
         for text, val in (("Sphere", "spherical"), ("Cylinder", "cylindrical"), ("Flat", "flat")):
             b = ttk.Radiobutton(rowt, text=text, value=val, variable=self.v_proj, command=self._type_changed)
+            b.pack(side="left", padx=(0, 14))
+            self.rb.append(b)
+        rowp = ttk.Frame(pt)
+        rowp.pack(fill="x", pady=(4, 0))
+        ttk.Label(rowp, text="Light probe:").pack(side="left", padx=(0, 8))
+        for text, val in (("Angular map", "angular"), ("Mirror ball", "mirror")):
+            b = ttk.Radiobutton(rowp, text=text, value=val, variable=self.v_proj, command=self._type_changed)
             b.pack(side="left", padx=(0, 14))
             self.rb.append(b)
         self.f_ang = ttk.Frame(pt)
@@ -1663,6 +1686,7 @@ class App:
                 s = json.load(f)
             self.v_ev.set(s.get("ev", "0")); self.v_width.set(s.get("width", "8192"))
             self.v_ref.set(bool(s.get("reference", False)))
+            self.v_cube.set(bool(s.get("cube", True)))
             self.v_nadir.set(s.get("nadir", "") or "")
             self.v_workers.set(str(s.get("workers", self.v_workers.get())))
             self.v_thumb.set(str(s.get("thumb", self.v_thumb.get())))
@@ -1681,7 +1705,7 @@ class App:
     def _save_settings(self):
         try:
             with open(SETTINGS, "w", encoding="utf-8") as f:
-                json.dump(dict(ev=self.v_ev.get(), width=self.v_width.get(), reference=self.v_ref.get(),
+                json.dump(dict(ev=self.v_ev.get(), width=self.v_width.get(), reference=self.v_ref.get(), cube=self.v_cube.get(),
                                nadir=self.v_nadir.get().strip(), nadir_level=self.v_nadir_level.get().strip(),
                                nadir_size=self.v_nadir_size.get().strip(), nadir_rotation=self.v_nadir_rot.get().strip(),
                                workers=self.v_workers.get().strip(), template=self._template_for_settings(),
@@ -1885,10 +1909,34 @@ class App:
         self._on_select()
 
     def choose_files(self):
-        paths = filedialog.askopenfilenames(title="Choose HDR images",
-                                            filetypes=[("HDR images", "*.hdr *.pic *.exr"), ("All files", "*.*")])
+        paths = filedialog.askopenfilenames(title="Choose panoramas (HDR, or ordinary pictures as LDR)",
+                                            filetypes=[("Panoramas and pictures", "*.hdr *.pic *.exr *.jpg *.jpeg *.png *.tif *.tiff *.webp"),
+                                                       ("HDR images", "*.hdr *.pic *.exr"), ("All files", "*.*")])
         if paths:
             self.add_files(list(paths))
+
+    def browse_preview(self):
+        """quick preview: pick pictures by their thumbnails (HDR files too), then add them to the list"""
+        import quickbrowse
+        if getattr(self, "_qb", None) is not None and self._qb.winfo_exists():
+            self._qb.lift()
+            return
+        w = self._qb = tk.Toplevel(self.root)
+        w.title("Add images – quick preview")
+        w.geometry("1000x680")
+        start = getattr(self, "_qb_dir", None) or os.path.expanduser("~")
+
+        def take(paths):
+            self._qb_dir = b.dir
+            self.add_files(paths)
+            self.say(f"{len(paths)} picture(s) added from the quick preview")
+
+        b = quickbrowse.ThumbBrowser(w, on_open=take, exts=EXTS, start_dir=start, packages=False,
+                                     open_text="Add selected to the list")
+        b.pack(fill="both", expand=True, padx=10, pady=10)
+        ttk.Label(w, text="Click = select (Ctrl / Shift for several) · double-click = add one · folders: double-click to open",
+                  style="Hint.TLabel").pack(anchor="w", padx=10, pady=(0, 8))
+        w.protocol("WM_DELETE_WINDOW", lambda: (setattr(self, "_qb_dir", b.dir), w.destroy()))
 
     def pick_out(self):
         d = filedialog.askdirectory(title="Save to", initialdir=self.v_out.get() if os.path.isdir(self.v_out.get()) else APP_DIR)
@@ -1923,7 +1971,7 @@ class App:
             return
         files, ignored = expand_inputs(paths)
         for p in ignored:
-            self.say(f"ignored (not .hdr/.pic/.exr): {p}")
+            self.say(f"ignored (not a picture): {p}")
         self._save_settings()
         undecided = []
         for p in files:
@@ -1932,6 +1980,7 @@ class App:
             except Exception:  # noqa: BLE001
                 size = None
             job = dict(src=p, out=out, ev=ev, width=width, ref=self.v_ref.get(), frame=None, pkg=None, size=size,
+                       layout="cube" if self.v_cube.get() else "equirect",
                        state="queued", proj="spherical", hfov=None, vfov=None, details="",
                        nadir=nadir, nadir_level=nadir_level, nadir_size=nadir_size, nadir_rotation=nadir_rot)
             if size and not is_2to1(*size):                 # not a plain 2:1 sphere: the user says what it is
@@ -2104,7 +2153,7 @@ class App:
         p = self.v_proj.get()
         self.f_ang.pack_forget()
         self.l_hint.pack_forget()
-        if p != "flat":
+        if p not in convert.NO_ANGLES:
             self.f_ang.pack(fill="x", pady=(8, 0))
         sph = p == "spherical"
         for w in (self.l_v, self.e_v, self.l_v2):
@@ -2116,6 +2165,12 @@ class App:
         p = self.v_proj.get()
         if p == "flat":
             t = "An ordinary picture, shown as it is (zoom and pan). No angles needed."
+        elif p == "angular":
+            t = ("Light probe as angular map (e.g. from HDRShop): the whole sphere in a round picture, the middle is straight "
+                 "ahead, the rim is straight behind. Shown as a panorama to look around in.")
+        elif p == "mirror":
+            t = ("Light probe as a photo of a mirror ball: the whole sphere, the back is squeezed into the rim (blurry there). "
+                 "Shown as a panorama to look around in.")
         else:
             try:
                 h = float(self.v_h.get().replace(",", ".")) if self.v_h.get().strip() else 360.0
@@ -2147,11 +2202,11 @@ class App:
             s = s.strip().replace(",", ".")
             return float(s) if s else None
         h, v = num(self.v_h.get()), num(self.v_v.get())
-        if proj != "flat" and h is None:
+        if proj not in convert.NO_ANGLES and h is None:
             h = 360.0
         if proj == "cylindrical":
             v = None
-        if proj == "flat":
+        if proj in convert.NO_ANGLES:
             h = v = None
         return proj, h, v, parse_ev(self.v_sel_ev.get())
 
@@ -2482,6 +2537,7 @@ class App:
                                       hfov=job.get("hfov"), vfov=job.get("vfov"),
                                       nadir=job.get("nadir"), nadir_level=job.get("nadir_level", 1.0),
                                       nadir_size=job.get("nadir_size", 40.0), nadir_rotation=job.get("nadir_rotation", 0.0),
+                                      layout=job.get("layout", "cube"),
                                       log=lambda m, i=iid: self.events.put(("log", i, m, "")))
                 job["pkg"] = pkg
                 details = describe(pkg, time.time() - t0)

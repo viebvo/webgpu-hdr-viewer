@@ -1,4 +1,7 @@
 """Convert an HDR panorama (.hdr / .exr) into a compact web package (RGB gain map).
+Ordinary pictures (.jpg / .png / .tif / .webp, taken as sRGB) become an LDR package: base.webp only, "gain": null.
+Full 360x180 panoramas are stored as a cube map by default (pano.json "cube": {...}, see cubemap.py); --layout equirect
+keeps the equirectangular picture.
 
 Package layout (one folder per panorama, never overwritten):
     <out>/<name>/pano.json   metadata (gain range, exposure, viewExposure, sizes, source)
@@ -32,6 +35,8 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
+import cubemap  # noqa: E402
+
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 FORMAT = "hdrpano-gainmap"
 VERSION = 1
@@ -41,9 +46,25 @@ DEFAULTS = dict(base_quality=90, gain_quality=97, gamma=2.0, offset=1 / 64, gain
                 webp_method=4)      # libwebp effort 0-6: 4 is ~2x faster than 6 for +1-2.5 % file size (measured 2026-12-03)
 
 
+LDR_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp")
+
+
+def is_ldr(path):
+    return path.lower().endswith(LDR_EXTS)
+
+
 # ----------------------------------------------------------------- image I/O
 def load_hdr_image(path):
-    """Return float32 RGB (H, W, 3), linear, non-negative."""
+    """Return float32 RGB (H, W, 3), linear, non-negative.  Ordinary pictures: sRGB decoded, 1.0 = white."""
+    if is_ldr(path):
+        img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_UNCHANGED | cv2.IMREAD_IGNORE_ORIENTATION)
+        if img is None:
+            raise RuntimeError(f"cannot read {path}")
+        if img.ndim == 2:
+            img = np.repeat(img[..., None], 3, axis=-1)
+        scale = 65535.0 if img.dtype == np.uint16 else 1.0 if img.dtype.kind == "f" else 255.0
+        img = img[..., :3][..., ::-1].astype(np.float32) / np.float32(scale)
+        return srgb_dec(np.clip(img, 0, 1)).astype(np.float32)
     if path.lower().endswith(".exr"):
         import OpenEXR
         with OpenEXR.File(path) as f:
@@ -69,6 +90,10 @@ def load_hdr_image(path):
 
 def peek_size(path):
     """(width, height) from the file header only - fast, no pixel decoding."""
+    if is_ldr(path):
+        Image.MAX_IMAGE_PIXELS = None
+        with Image.open(path) as im:
+            return im.size
     if path.lower().endswith(".exr"):
         import OpenEXR
         with OpenEXR.File(path, header_only=True) as f:
@@ -210,15 +235,59 @@ def encode_gainmap(img, ev, p=DEFAULTS):
     return base_data, gain_data, lo, hi, stats
 
 
+def encode_ldr(img, p=DEFAULTS):
+    """LDR package: the picture itself as base.webp (linear in, sRGB coded), no gain map"""
+    data, _ = webp_bytes((srgb_enc(np.clip(img, 0, 1)) * 255 + 0.5).astype(np.uint8), p["base_quality"])
+    return data
+
+
 def decode_package(pkg):
-    """Rebuild the HDR image (float32 RGB, scene values) from a web package: base.webp + gain.webp (+ pano.json)."""
+    """Rebuild the HDR image (float32 RGB, scene values) from a web package: base.webp + gain.webp (+ pano.json).
+    LDR package (gain null): the base picture, linear."""
     with open(os.path.join(pkg, "pano.json"), encoding="utf-8") as f:
         m = json.load(f)
+    Image.MAX_IMAGE_PIXELS = None
     base = np.asarray(Image.open(os.path.join(pkg, m["base"])).convert("RGB"), np.float32) / 255
+    if not m.get("gain"):
+        return _unpack(srgb_dec(base).astype(np.float32), m), m
     gain = np.asarray(Image.open(os.path.join(pkg, m["gain"])).convert("RGB"), np.float32) / 255
     gd = m["gainMin"] + gain ** m["gamma"] * (m["gainMax"] - m["gainMin"])
     rec = np.maximum((srgb_dec(base) + m["offset"]) * np.exp2(gd) - m["offset"], 0)
-    return (rec / np.float32(2.0 ** m["exposure"])).astype(np.float32), m
+    return _unpack((rec / np.float32(2.0 ** m["exposure"])).astype(np.float32), m), m
+
+
+def _unpack(img, m):
+    """the stored picture -> equirectangular (cube map packages are turned back)"""
+    c = m.get("cube")
+    return cubemap.cube_to_equi(img, c["face"], m["width"], m["height"], c.get("pad", cubemap.PAD)) if c else img
+
+
+def _pack(img, m):
+    """equirectangular -> the stored picture of package m"""
+    c = m.get("cube")
+    return cubemap.equi_to_cube(img, c["face"], c.get("pad", cubemap.PAD)) if c else img
+
+
+def base_preview(pkg, max_width=4096):
+    """the package's base picture as an ordinary (equirectangular / flat) PIL image, for thumbnails"""
+    Image.MAX_IMAGE_PIXELS = None
+    with open(os.path.join(pkg, "pano.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    im = Image.open(os.path.join(pkg, m.get("base") or "base.webp")).convert("RGB")
+    c = m.get("cube")
+    if m.get("projection") in ("angular", "mirror"):     # light probe: unrolled to the usual 2:1 picture
+        w = min(max_width, 2 * max(im.width, im.height))
+        if im.width > w:
+            im = im.resize((w, round(im.height * w / im.width)), Image.BILINEAR)
+        return Image.fromarray(cubemap.probe_to_equi(np.asarray(im), m["projection"], w))
+    if not c:
+        return im
+    if max_width < 2048:                      # small: shrink the atlas first (much faster)
+        f = max_width / (4 * c["face"])
+        im = im.resize((round(im.width * f), round(im.height * f)), Image.BILINEAR)
+        c = dict(c, face=c["face"] * f, pad=c.get("pad", cubemap.PAD) * f)
+    w = min(m["width"], max(64, round(4 * c["face"])), max_width)
+    return Image.fromarray(cubemap.cube_to_equi(np.asarray(im), c["face"], w, w // 2, c.get("pad", cubemap.PAD)))
 
 
 NADIR_BACKUP = "before-nadir"
@@ -244,7 +313,7 @@ def add_nadir_to_package(pkg, nadir, level=1.0, size=40.0, rotation=0.0, log=pri
             img = None
     if img is None:
         img, _ = decode_package(pkg)
-        log("  source: decoded from base.webp + gain.webp (one more compression step)")
+        log("  source: decoded from the package (one more compression step)")
     else:
         log("  source: reference.hdr")
     img = nadir_mod.apply_patch(img, nadir, level, size, rotation, log=log)
@@ -254,20 +323,28 @@ def add_nadir_to_package(pkg, nadir, level=1.0, size=40.0, rotation=0.0, log=pri
         for n in _PKG_FILES:
             if os.path.exists(os.path.join(pkg, n)):
                 shutil.copy2(os.path.join(pkg, n), os.path.join(bdir, n))
-    ev = auto_ev(img)
-    base, gain, lo, hi, stats = encode_gainmap(img, ev)
+    stored = _pack(img, m)
+    if not m.get("gain"):                                       # LDR package: only the picture
+        base, gain, lo, hi, ev, stats = encode_ldr(stored), b"", 0.0, 0.0, 0.0, None
+    else:
+        ev = auto_ev(img)
+        base, gain, lo, hi, stats = encode_gainmap(stored, ev)
     with open(os.path.join(pkg, m["base"]), "wb") as f:
         f.write(base)
-    with open(os.path.join(pkg, m["gain"]), "wb") as f:
-        f.write(gain)
+    if m.get("gain"):
+        with open(os.path.join(pkg, m["gain"]), "wb") as f:
+            f.write(gain)
     m.update(gainMin=round(lo, 6), gainMax=round(hi, 6), exposure=round(ev, 4), stats=stats,
              sizes=dict(base=len(base), gain=len(gain)),
              nadir=dict(file=os.path.basename(nadir), level=level, size=size, rotation=rotation), modified=datetime.datetime.now().isoformat(timespec="seconds"))
+    if stats is None:
+        m.pop("stats", None)
     if os.path.exists(ref):
         save_reference_hdr(img, ref)
     with open(os.path.join(pkg, "pano.json"), "w", encoding="utf-8") as f:
         json.dump(m, f, indent=2)
-    log(f"  -> {pkg}  base {len(base)/1e6:.2f} MB + gain {len(gain)/1e6:.2f} MB  error mean {stats['errMeanStops']:.3f} stops")
+    log(f"  -> {pkg}  base {len(base)/1e6:.2f} MB + gain {len(gain)/1e6:.2f} MB"
+        + (f"  error mean {stats['errMeanStops']:.3f} stops" if stats else "  (LDR)"))
     return m
 
 
@@ -316,18 +393,20 @@ def reserve_dir(path):
             n += 1
 
 
-PROJECTIONS = ("spherical", "cylindrical", "flat")
+PROJECTIONS = ("spherical", "cylindrical", "flat", "angular", "mirror")
+NO_ANGLES = ("flat", "angular", "mirror")      # types without hfov / vfov (light probes cover the whole sphere by definition)
 
 
 def normalize_projection(projection, hfov, vfov, W, H):
     """Check / complete the picture type.  spherical: equirectangular, hfov x vfov degrees covered (default 360 x 180,
     a partial panorama gives hfov and, if the pixels are square, vfov follows from the aspect ratio);
     cylindrical: hfov degrees all around, the height follows from the aspect (height ~ tan(latitude));
-    flat: an ordinary picture, no angles."""
+    flat: an ordinary picture, no angles;  angular / mirror: a light probe (angular map / photo of a mirror ball), the
+    whole sphere in a round picture, no angles."""
     kind = (projection or "spherical").lower()
     if kind not in PROJECTIONS:
         raise ValueError(f"projection must be one of {PROJECTIONS}")
-    if kind == "flat":
+    if kind in NO_ANGLES:
         return kind, None, None
     hfov = 360.0 if hfov is None else float(hfov)
     if not 5 <= hfov <= 360:
@@ -349,7 +428,7 @@ def safe_name(stem):
 
 def convert(src, out_root, max_width=8192, reference=False, dry_run=False, log=print, view_ev=None,
             name=None, title=None, frame=None, projection="spherical", hfov=None, vfov=None,
-            nadir=None, nadir_level=1.0, nadir_size=40.0, nadir_rotation=0.0):
+            nadir=None, nadir_level=1.0, nadir_size=40.0, nadir_rotation=0.0, layout="cube"):
     """Convert one HDR file into a web package folder below out_root (thread safe: the folder is reserved first;
     it is removed again when the conversion fails)."""
     import shutil
@@ -358,7 +437,7 @@ def convert(src, out_root, max_width=8192, reference=False, dry_run=False, log=p
     target = unique_dir(os.path.join(out_root, name)) if dry_run else reserve_dir(os.path.join(out_root, name))
     try:
         return _convert_into(target, src, name, stem, max_width, reference, dry_run, log, view_ev, title, frame,
-                             projection, hfov, vfov, nadir, nadir_level, nadir_size, nadir_rotation)
+                             projection, hfov, vfov, nadir, nadir_level, nadir_size, nadir_rotation, layout)
     except BaseException:
         if not dry_run:
             shutil.rmtree(target, ignore_errors=True)
@@ -366,7 +445,7 @@ def convert(src, out_root, max_width=8192, reference=False, dry_run=False, log=p
 
 
 def _convert_into(target, src, name, stem, max_width, reference, dry_run, log, view_ev, title, frame,
-                  projection, hfov, vfov, nadir, nadir_level, nadir_size, nadir_rotation):
+                  projection, hfov, vfov, nadir, nadir_level, nadir_size, nadir_rotation, layout="cube"):
     t0 = time.time()
     img = load_hdr_image(src)
     H, W = img.shape[:2]
@@ -390,36 +469,52 @@ def _convert_into(target, src, name, stem, max_width, reference, dry_run, log, v
         import nadir as nadir_mod
         img = nadir_mod.apply_patch(img, nadir, nadir_level, nadir_size, nadir_rotation, log=log)
     h, w = img.shape[:2]
-    ev = auto_ev(img)
-    log(f"  {name}: {w}x{h}, auto exposure {ev:+.2f} EV, max {img.max():.2f}")
+    ldr = is_ldr(src)
+    if ldr and max(w, h) > 16383:                # the WebP limit
+        k = 16383 / max(w, h)
+        img = cv2.resize(img, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
+        log(f"  resized {w}x{h} -> {img.shape[1]}x{img.shape[0]} (WebP limit)")
+        h, w = img.shape[:2]
+    reference = reference and not ldr            # an ordinary picture is its own reference
+    cube = cubemap.info(cubemap.face_size(w)) if layout == "cube" and full_sphere and abs(w - 2 * h) <= 2 else None
+    ev = 0.0 if ldr else auto_ev(img)
+    log(f"  {name}: {w}x{h}, " + ("LDR picture (no gain map)" if ldr else f"auto exposure {ev:+.2f} EV, max {img.max():.2f}")
+        + (f", cube map 6 x {cube['face']} px" if cube else ""))
     if dry_run:
-        log(f"  [dry-run] would write {target}/ (pano.json, base.webp, gain.webp"
-            f"{', reference.hdr' if reference else ''})")
+        log(f"  [dry-run] would write {target}/ (pano.json, base.webp" + ("" if ldr else ", gain.webp")
+            + f"{', reference.hdr' if reference else ''})")
         return target
-    base, gain, lo, hi, stats = encode_gainmap(img, ev)
+    stored = cubemap.equi_to_cube(img, cube["face"], cube["pad"]) if cube else img
+    if ldr:
+        base, gain, lo, hi, stats = encode_ldr(stored), b"", 0.0, 0.0, None
+    else:
+        base, gain, lo, hi, stats = encode_gainmap(stored, ev)
+    del stored
     with open(os.path.join(target, "base.webp"), "wb") as f:
         f.write(base)
-    with open(os.path.join(target, "gain.webp"), "wb") as f:
-        f.write(gain)
+    if not ldr:
+        with open(os.path.join(target, "gain.webp"), "wb") as f:
+            f.write(gain)
     meta = dict(format=FORMAT, version=VERSION, width=w, height=h,
-                base="base.webp", gain="gain.webp",
+                base="base.webp", gain=None if ldr else "gain.webp",
                 gainMin=round(lo, 6), gainMax=round(hi, 6),
                 gamma=DEFAULTS["gamma"], offset=DEFAULTS["offset"], exposure=round(ev, 4),
                 viewExposure=None if view_ev is None else round(float(view_ev), 2),
-                projection=kind, **({} if kind == "flat" else dict(hfov=hfov)), **(dict(vfov=vfov) if kind == "spherical" else {}),
+                projection=kind, **({} if kind in NO_ANGLES else dict(hfov=hfov)), **(dict(vfov=vfov) if kind == "spherical" else {}),
+                **(dict(cube=cube) if cube else {}),
                 title=title or stem, source=os.path.basename(src), sourceSize=[W, H],
                 **({'frame': {k: frame[k] for k in frame}} if frame else {}),
                 **({'nadir': dict(file=os.path.basename(nadir), level=nadir_level, size=nadir_size, rotation=nadir_rotation)} if nadir else {}),
                 created=datetime.datetime.now().isoformat(timespec="seconds"),
-                stats=stats, sizes=dict(base=len(base), gain=len(gain)))
+                **({} if ldr else dict(stats=stats)), sizes=dict(base=len(base), gain=len(gain)))
     if reference:
         save_reference_hdr(img, os.path.join(target, "reference.hdr"))
         meta["reference"] = "reference.hdr"
     with open(os.path.join(target, "pano.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
-    log(f"  -> {target}  base {len(base)/1e6:.2f} MB + gain {len(gain)/1e6:.2f} MB"
-        f"  error mean {stats['errMeanStops']:.3f} / p99 {stats['errP99Stops']:.3f} stops"
-        f"  ({time.time()-t0:.0f} s)")
+    log(f"  -> {target}  base {len(base)/1e6:.2f} MB" + ("  (LDR)" if ldr else
+        f" + gain {len(gain)/1e6:.2f} MB  error mean {stats['errMeanStops']:.3f} / p99 {stats['errP99Stops']:.3f} stops")
+        + f"  ({time.time()-t0:.0f} s)")
     return target
 
 
@@ -433,7 +528,8 @@ def main():
                     help="default viewer exposure (EV, as shown on the viewer slider); default: 0 = the "
                          "scene values as they are (best match to the live impression)")
     ap.add_argument("--projection", choices=PROJECTIONS, default="spherical",
-                    help="spherical = equirectangular (full 360x180 or partial), cylindrical, flat = ordinary picture")
+                    help="spherical = equirectangular (full 360x180 or partial), cylindrical, flat = ordinary picture, "
+                         "angular = light probe as angular map, mirror = light probe as photo of a mirror ball")
     ap.add_argument("--hfov", type=float, default=None, help="horizontal angle covered in degrees (spherical default 360)")
     ap.add_argument("--vfov", type=float, default=None, help="vertical angle covered (partial spherical; default from the aspect)")
     ap.add_argument("--name", default=None, help="package folder name (single input only; default: file name made URL-safe)")
@@ -443,6 +539,8 @@ def main():
     ap.add_argument("--nadir-rotation", type=float, default=0.0, help="turn the patch, degrees clockwise seen from above (default 0)")
     ap.add_argument("--nadir-level", type=float, default=1.0,
                     help="brightness of the patch white relative to the picture's diffuse white (default 1)")
+    ap.add_argument("--layout", choices=("cube", "equirect"), default="cube",
+                    help="full 360x180 panoramas: cube map (default: smaller, works on phones) or equirectangular")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     if (a.name or a.title) and len(a.inputs) != 1:
@@ -453,7 +551,7 @@ def main():
         try:
             convert(src, a.out, a.max_width, a.reference, a.dry_run, view_ev=a.ev, name=a.name, title=a.title,
                     projection=a.projection, hfov=a.hfov, vfov=a.vfov, nadir=a.nadir, nadir_level=a.nadir_level,
-                    nadir_size=a.nadir_size, nadir_rotation=a.nadir_rotation)
+                    nadir_size=a.nadir_size, nadir_rotation=a.nadir_rotation, layout=a.layout)
         except Exception as e:  # keep going with the next file
             ok = False
             print(f"  ERROR: {e}")

@@ -119,7 +119,8 @@ def make_thumb(pkg_dir, dest, width):
             if t.width == width:
                 return t.size
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    im = Image.open(src).convert("RGB")
+    import convert
+    im = convert.base_preview(pkg_dir)            # cube map packages: unfolded to the usual 2:1 picture
     im = im.resize((width, max(1, round(width * im.height / im.width))), Image.LANCZOS)
     im.save(dest, quality=84, optimize=True)
     return im.size
@@ -154,6 +155,9 @@ def make_thumb_hdr(pkg_dir, dest, width, white_nits=203.0):
     if os.path.isfile(dest) and os.path.getmtime(dest) >= os.path.getmtime(src):
         return True
     img, m = convert.decode_package(pkg_dir)
+    if m.get("projection") in ("angular", "mirror"):     # light probe: unrolled to the usual 2:1 picture
+        import cubemap
+        img = cubemap.probe_to_equi(img, m["projection"], min(4 * width, 2 * img.shape[1]))
     ev = m["viewExposure"] if isinstance(m.get("viewExposure"), (int, float)) else m["exposure"]
     h = max(1, round(img.shape[0] * width / img.shape[1]))
     img = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(img[..., c]), "F").resize((width, h), Image.BOX), np.float32)
