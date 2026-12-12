@@ -1,9 +1,11 @@
-The HDR Pano Converter: drop `.hdr` / `.exr` panoramas into the window and get web packages for the WebGPU HDR viewer.
+**What the programs do**
+- **HDR Pano Converter**: drop `.hdr` / `.exr` panoramas (or ordinary pictures) into the window and get small web packages
+  for the WebGPU HDR viewer - real HDR on HDR screens, a good picture on all others. It also **merges exposure brackets
+  into HDR by drag & drop**, with micro-alignment (*Merge brackets…*); still rough around the edges: completely white and
+  completely black areas sometimes get the wrong brightness.
+- **WebGPU HDR viewer** (`viewer.html`): shows panoramas, partial panoramas and flat pictures in true HDR in the browser.
 
-It also **merges exposure brackets into HDR by drag & drop**, with micro-alignment (*Merge brackets…*). Still rough around
-the edges: completely white and completely black areas sometimes get the wrong brightness.
-
-**New in this version**
+**New in v1.1.0**
 - Full 360° panoramas are stored as a **cube map**: about 20 % smaller, sharper at zenith and nadir, works on phones.
 - **HDRPano-View** (Windows): look at pictures without converting - quick preview with thumbnails, File → Open, drag & drop
   onto the window or the program icon; `.exr` / `.tif` are prepared on the fly.
