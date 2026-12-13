@@ -1,4 +1,4 @@
-# the exact versions the release programs are built with (python portable/build.py), Python 3.12
+# the exact versions the release programs are built with (python portable/build.py), Python 3.12 - pillow 13.0.0 fixes the image parsing CVEs of <= 12.3.0
 numpy==2.2.6
 pillow==13.0.0
 opencv-python-headless==5.1.0.95
