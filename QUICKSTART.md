@@ -54,7 +54,7 @@ macOS Finder: `chmod +x start-converter.*` once, then double-click `start-conver
    many series at once: files named `<name>_1.tif`, `<name>_2.tif` ... (PTGui style) form one series each and give
    `<name>_merged.hdr`. If you know the exposure step choose it (0.5 / 1 / 2 EV ...), otherwise it is estimated
    (that gives a more contrasty, slightly too steep result with JPEG-like files).
-4. **Defaults (gear):** start exposure, maximum width, keep `reference.hdr` (for the A/B view), parallel conversions
+4. **Options → Defaults for new images:** start exposure, maximum width, keep `reference.hdr` (for the A/B view), parallel conversions
    (default scales with your CPU), **nadir / logo patch** (an ordinary flat PNG/TIFF/PSD with alpha, e.g. a round logo,
    with size in degrees, rotation and brightness; laid over new pictures; *More -> Add nadir patch* for converted ones, a backup stays in `before-nadir/`)
    and the **overview page template** (the `index.html` of the output folder lists the pictures by group; the built-in page is simple,

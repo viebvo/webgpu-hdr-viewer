@@ -56,6 +56,7 @@ def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", NAME, "--windowed",
            "--paths", ROOT, "--add-data", os.path.join(ROOT, "viewer.html") + os.pathsep + ".",
+           *icon_args("converter_icon"),
            "--collect-all", "tkinterdnd2", "--collect-all", "OpenEXR", "--collect-all", "imagecodecs",
            "--distpath", os.path.join(BUILD, "dist"), "--workpath", os.path.join(BUILD, "work"), "--specpath", BUILD]
     if not MAC:
@@ -84,6 +85,15 @@ def main():
         build_viewer(a)
 
 
+def icon_args(name):
+    """the program icon: in the file (Windows) and next to the code for the window (all systems)"""
+    base = os.path.join(ROOT, "portable", name)
+    args = ["--add-data", base + ".png" + os.pathsep + "."]
+    if WINDOWS:
+        args += ["--icon", base + ".ico", "--add-data", base + ".ico" + os.pathsep + "."]
+    return args
+
+
 def build_viewer(a):
     """HDRPano-View.exe: the local viewer app (Windows; it opens Chrome / Edge as an app window)."""
     name = "HDRPano-View"
@@ -91,6 +101,7 @@ def build_viewer(a):
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--name", name,
            "--paths", ROOT, "--paths", os.path.join(ROOT, "portable"),
            "--add-data", os.path.join(ROOT, "viewer.html") + os.pathsep + ".",
+           *icon_args("viewer_icon"),
            "--collect-all", "tkinterdnd2", "--collect-all", "OpenEXR", "--collect-all", "imagecodecs",
            "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "work"), "--specpath", work]
     if run(cmd + [os.path.join(ROOT, "portable", "viewer_app.py")]):

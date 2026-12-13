@@ -69,19 +69,22 @@ For panoramas that exist as one stitched image per exposure (no EXIF needed, any
 python merge.py low.jpg med.jpg hi.jpg --out merged.hdr
 ```
 
-Exposure steps are estimated from the pixels (or typed with `--ev`), images are aligned with optical flow (only where it
-helps), every region is taken from the best exposed image (no averaging = no ghosts from waves / leaves), burnt-out
-regions (white in ALL channels even in the darkest exposure: sun, lamps, glints) become a clean neutral white at the level the darkest exposure recorded (never below the brightest valid pixel, never invented beyond what the data shows: no terraces around big windows);
+Exposure steps come from the EXIF data (exposure time, f-number, ISO; PTGui keeps them in its exported layers), else from `--step` / `--ev`, else they are estimated from the pixels, images are aligned with optical flow (only where it
+helps), all exposures are averaged with weights (like PTGui; `--mode single` takes every region from the best exposed image instead: no ghosts from waves / leaves, but visible seams), regions burnt out even in the darkest exposure keep that exposure's value (`--fill-clipped` turns them into a neutral white plateau instead - off by default, it made pane edges and glints visible);
 sunlit coloured glass, which only has one or two channels at the limit, keeps the structure the exposures delivered. The `.hdr` goes straight into the converter.
 **In the converter:** button **Merge brackets…** (top bar, next to Add images): drop / add the exposures, optionally choose the
 exposure step, tick alignment / auto white balance, Merge. The `.hdr` is saved next to the sources and appears in the list.
 `--step 2` (known, equal EV step between the shots): with JPEGs the camera curve is flatter than sRGB, so the automatically estimated
 step comes out ~1.4x too large (highlights too bright, yellow cast); a known step fixes the curve exponent accordingly.
+When the steps are known (EXIF or typed), the whole camera curve is measured from the series (Debevec & Malik 1997), green
+measured and used for all channels; EXIF steps that are nearly equal are taken as one equal step (to 1/3 EV - the stored
+times are rounded): shadows, highlights and grey areas then match PTGui's HDR. Pixels alone cannot decide the curve's
+steepness (a flatter curve and bigger steps explain the pixels equally well), so without EXIF choose the step if you know it.
 **Batch:** `--batch` (command line) or the **Batch: several pictures** tick in the dialog: give files and / or folders (sub folders included);
 files named `<name>_<number>.<ext>` (PTGui style, e.g. `DSC_8422 Panorama_b_0.tif` ... `_4.tif`) form one series per folder and name and every series
 becomes `<name>_merged.hdr` next to its sources (existing results are skipped unless `--replace` / 'Replace results that already exist'; a failing series does not stop the others).
 `python merge.py --batch incoming --step 0.5`. Known exposure steps (0.5 / 0.7 / 1 / 2 EV ...) bring the result very close to PTGui's HDR; the automatic estimate gives the more contrasty look.
-Options: `--mode single|blend`, `--align flow|none`, `--curve rb|srgb`, `--step EV`, `--clip-margin 1.25`, `--highlight-desat 1` (0 = off).
+Options: `--mode single|blend`, `--align flow|none`, `--curve rb|srgb`, `--step EV`, `--fill-clipped`, `--clip-margin 1.25`, `--highlight-desat 1` (0 = off).
 A clipped pixel (255,255,255) stays neutral: the fitted red/blue camera curve is tapered back to sRGB near white (otherwise it came out magenta).
 Very bright light (glare around the sun, glints) fades to white because JPEG cameras tint the highlights (e.g. a yellow glow).
 White balance: the cast of the camera is kept by default. `--wb auto` neutralises the near-neutral parts (walls, ceilings; a plain
@@ -101,7 +104,7 @@ picture lying on the ground; soft edges stay soft). Settings:
 | **rotation** (deg, default 0) | turns the logo, clockwise as seen from above; 0 = the top of the picture points to where the viewer looks first |
 | **brightness** (default 1) | white of the logo relative to the picture's 'diffuse white' (what the automatic exposure shows as white) |
 
-Converter: **Defaults (gear) -> Nadir / logo patch** (file, size, rotation, brightness; applies to every picture added afterwards, stored in pano.json);
+Converter: **Options -> Defaults for new images -> Nadir / logo patch** (file, size, rotation, brightness; applies to every picture added afterwards, stored in pano.json);
 for converted pictures **More -> Add nadir patch...** (re-encodes, original files kept in `before-nadir/`, **More -> Remove nadir patch** restores them).
 Command line: `convert.py pano.hdr --nadir logo.tif --nadir-size 50 --nadir-rotation 30 --nadir-level 1.5`, or burn it into an .hdr:
 `nadir.py pano.hdr logo.tif --size 50`. Partial / cylindrical / flat pictures are left alone.

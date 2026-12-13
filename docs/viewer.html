@@ -11,12 +11,13 @@
     touch-action: none; cursor: grab; }
   canvas.drag { cursor: grabbing; }
   canvas.spin { cursor: crosshair; }
-  #ui { position: fixed; left: 12px; bottom: 12px; width: 330px; max-width: calc(100vw - 48px);
+  #ui { position: fixed; left: 12px; bottom: 12px; width: 434px; max-width: calc(100vw - 48px);
     background: rgba(0,0,0,.6); backdrop-filter: blur(6px); padding: 10px 12px; border-radius: 8px;
     display: flex; flex-direction: column; gap: 6px; transition: opacity .3s; }
   #ui.hidden { opacity: 0; pointer-events: none; }
   .r { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .r label { width: 64px; color: #999; }
+  .r label.two { line-height: 1.05; font-size: 0.92em; }
   .r input[type=range] { flex: 1; min-width: 0; }
   .r output { width: 44px; text-align: right; font-variant-numeric: tabular-nums; cursor: text;
     border-bottom: 1px dotted #555; touch-action: manipulation; user-select: none; }
@@ -28,10 +29,20 @@
   button:hover { border-color: #888; }
   button.on { background: #c9a227; color: #000; border-color: #c9a227; }
   button[hidden] { display: none; }
+  .r[hidden], .r > [hidden] { display: none; }
+  #projSel { width: 124px; }                 /* fixed: the one projection list must not push the buttons into a 2nd row */
+  details#exp { color: #999; } details#exp[hidden] { display: none; }
+  details#exp > summary { cursor: pointer; font-size: 12px; color: #888; user-select: none; }
+  details#exp[open] { display: flex; flex-direction: column; gap: 6px; }
+  select { background: #222; color: #ddd; border: 1px solid #444; border-radius: 5px; padding: 2px 4px; font: inherit; }
   .r:has(> #btnSaveView[hidden]) { display: none; }   /* no empty row when the start-view button is not available */
   #ab { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 12px;
     border-radius: 6px; background: rgba(0,0,0,.6); font-weight: 600; letter-spacing: .02em; display: none; }
   #ab.show { display: block; }
+  .side { position: fixed; top: 12px; max-width: 44vw; padding: 4px 12px; border-radius: 6px; background: rgba(0,0,0,.6);
+    font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; pointer-events: none; }
+  .side.show { display: block; }
+  #sideA { left: 25%; transform: translateX(-50%); }  #sideB { left: 75%; transform: translateX(-50%); }
   #info { color: #888; font-size: 12px; white-space: pre-line; }
   #drop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     flex-direction: column; gap: 8px; color: #888; font-size: 15px; pointer-events: none; text-align: center; padding: 16px; }
@@ -98,6 +109,7 @@
 <body>
 <canvas id="c"></canvas>
 <div id="ab"></div>
+<div id="sideA" class="side"></div><div id="sideB" class="side"></div>   <!-- linked view: the two names -->
 <div id="toast" role="alert"></div>
 <div id="drop"><b>Drop a panorama here – or click “Open…”</b>
   <span id="dropSub"><span class="ok">Works: .hdr · .jpg / .png / .webp · a package folder (pano.json, base.webp, gain.webp)</span><br>
@@ -115,17 +127,29 @@
 <div id="ui">
   <button id="btnFold" title="Collapse panel" aria-label="Collapse panel" aria-expanded="true">▾</button>
   <div class="r"><button id="btnOpen">Open…</button><button id="btnMode" class="on">HDR</button>
-    <button id="btnAuto">Auto EV</button><button id="btnProj" hidden title="Projection – click (or P) to switch: 360° panorama · mirror ball · angular map · flat">360°</button><button id="btnAB" hidden>A/B</button><button id="btnFull">⛶</button>
-    <button id="btnResetView" title="Back to the start view stored in pano.json (or straight ahead)">Reset view</button></div>
+    <button id="btnAuto">Auto EV</button><button id="btnResetView" title="Back to the start view stored in pano.json (or straight ahead)">Reset view</button><select id="projSel" title="Projection. View: how the view is drawn - normal, Panini (very wide with straight verticals, up to 170°), Fisheye (up to 270°), Little planet (looking straight down, up to 330°). Picture is (P): how the picture is read - 360° panorama, flat picture, mirror ball, angular map (cube map packages: 360° or flat = the whole panorama unrolled)."></select><button id="btnAB" hidden>A/B</button><button id="btnFull">⛶</button></div>
   <div class="r"><label for="ev">Exposure</label><input id="ev" type="range" min="-10" max="10" step="0.1" value="0"><output id="evOut" title="Double-click to type a value">0.0</output></div>
   <div class="r"><label for="peak">Peak</label><input id="peak" type="range" min="1" max="16" step="0.5" value="12"><output id="peakOut" title="Double-click to type a value">12×</output></div>
+  <div class="r" title="Dynamic range: 100 % = the full HDR picture. Screens that cannot show it all (bright windows and skies burn out): move it left only until the brightest parts show faint detail - further makes the picture flat. The setting is shared with the showreel."><label for="fit" class="two">Dynamic range</label><input id="fit" type="range" min="0" max="100" step="1" value="100"><output id="fitOut" title="Double-click to type a value">100%</output></div>
   <div class="r"><label>View</label>
     <span class="vf"><span id="lblYaw">yaw</span> <output id="yawOut" title="Double-click to type a value (degrees; flat: percent)">0.0°</output></span>
     <span class="vf"><span id="lblPitch">tilt</span> <output id="pitchOut" title="Double-click to type a value (degrees, up = positive; flat: percent)">0.0°</output></span>
     <span class="vf"><span id="lblFov">fov</span> <output id="fovOut" title="Double-click to type a value (degrees; flat: zoom percent)">90.0°</output></span></div>
-  <div class="r"><button id="btnSaveView" hidden title="Write the current view and exposure into pano.json as the start settings">Save start view</button></div>
+  <div class="r" id="rowPersp"><label for="perspK" id="lblPerspK">Panini</label>
+    <input id="perspK" type="range" min="0" max="1" step="0.01" value="1" hidden><output id="perspOut" title="Double-click to type a value" hidden>100%</output>
+  </div>
+  <div class="r" id="rowShift"><label for="shiftK" title="Shift (V)">shift</label>
+    <input id="shiftK" type="range" min="0" max="100" step="1" value="0" title="Shift (V): like a shift lens on a view camera - looking up or down slides the picture instead of tilting it, so verticals stay vertical (100 %) or converge less (in between). The tilt is limited to where this still works (picture edge at most 70° up / down)."><output id="shiftOut" title="Double-click to type a value">0%</output></div>
+  <details id="exp"><summary>experimental</summary>
+  <div class="r"><button id="btnPiranesi" title="Piranesi view: normal in the middle, towards the sides the near facades are squeezed so that equal elements shrink evenly - after Bruno Postle's discovery of Piranesi's perspective trick. Verticals stay vertical, up to 170°.">Piranesi</button></div>
+  <div class="r" id="rowPirMid" hidden><label for="pirMid" title="Piranesi: width of the undistorted middle">middle</label>
+    <input id="pirMid" type="range" min="0" max="100" step="1" value="50" title="Piranesi: how much of the width keeps the normal perspective (0 = squeezed right from the middle, 100 = only at the very edge)"><output id="pirMidOut" title="Double-click to type a value">50%</output></div>
+  <div class="r" id="rowPirSoft" hidden><label for="pirSoft" title="Piranesi: how gently the squeeze sets in">soft</label>
+    <input id="pirSoft" type="range" min="0" max="100" step="1" value="60" title="Piranesi: how gently the squeeze sets in at the border of the middle (0 = abrupt, 100 = very gentle, strongest at the edge)"><output id="pirSoftOut" title="Double-click to type a value">60</output></div>
+  </details>
+  <div class="r"><button id="btnSaveView" hidden title="Write the current view (with perspective and shift) and exposure into pano.json as the start settings">Save start view</button></div>
   <div id="info">Starting…</div>
-  <div id="help">drag: look · right-drag: pan · wheel: zoom · dbl-click/F: fullscreen · H: hide panel · B: A/B · P: projection · +/−: exposure ±1 stop</div>
+  <div id="help">drag: look · right-drag: pan · wheel: zoom · dbl-click/F: fullscreen · H: hide panel · B: A/B · P: projection · V: shift on / off · +/−: exposure ±1 stop</div>
 </div>
 <input id="file" type="file" accept=".hdr,.pic,.json,.webp,.jpg,.jpeg,.png,.avif" multiple hidden>
 
@@ -221,14 +245,29 @@ function rgbeStats(img, step = 7) {
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('c'), infoEl = $('info'), dropEl = $('drop');
+// per perspective: strength and shift (defaults = the user's tuning of 2026-12-12), remembered separately for each
+const PERSP_VIEW_KEYS = ['persp', 'strength', 'shift', 'middle', 'soft'];   // optional parts of pano.json "view"
+const PERSP_DEF = { normal: { k: 1, shift: 0 }, piranesi: { k: 0.51, shift: 0.75 }, panini: { k: 0.75, shift: 0.8 },
+  fisheye: { k: 1, shift: 0 }, planet: { k: 1, shift: 0 } };
 const store = {
   get(k, d) { try { const v = localStorage.getItem('hdrpano.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('hdrpano.' + k, JSON.stringify(v)); } catch {} },
 };
 
-const S = { yaw: 0, pitch: 0, fov: 90, ev: 0, peak: store.get('peak', 12), hdr: true, active: 'A',
+// screen fit 0..1 (= how much of the range is folded in; shown as "Dynamic range" = 100 % - fit), shared with the
+// showreel (same key, same site); ?fit=0..100 (fit strength) overrides it for this visit
+const FIT_KEY = 'dativ-hdr-fit';
+function loadFit() {
+  const q = new URLSearchParams(location.search);
+  let v = q.has('fit') ? +q.get('fit') : null;
+  if (v === null) { try { v = +(localStorage.getItem(FIT_KEY) || 0); } catch { v = 0; } }
+  return Math.min(1, Math.max(0, (v || 0) / 100));
+}
+const S = { yaw: 0, pitch: 0, fov: 90, ev: 0, peak: store.get('peak', 12), fit: loadFit(), hdr: true, active: 'A',
   proj: 'sph', hspan: 2 * Math.PI, vspan: Math.PI, aspect: 2, projSet: false,   // picture type: sph | cyl | flat
-  zoom: 1, cx: 0.5, cy: 0.5 };                                                      // flat images: zoom (1 = fits) and centre
+  zoom: 1, cx: 0.5, cy: 0.5,                                                        // flat images: zoom (1 = fits) and centre
+  persp: 'normal', perspK: 1, shiftK: 0, shiftLast: 1,
+  pirMid: store.get('pir.mid', 0.25), pirSoft: store.get('pir.soft', 1) };   // view perspective: normal | piranesi (Bruno Postle's "Piranesi's perspective trick") | panini
 // slots: A = original (.hdr), B = web package (gain map)
 const slots = { A: null, B: null };   // { tex, bind, w, h, name, autoEV, desc }
 const SLOT_LABEL = { A: 'A · Original (.hdr)', B: 'B · Web (gain map)' };
@@ -278,17 +317,81 @@ const MIP_WGSL = VS + /* wgsl */`
 }`;
 
 const VIEW_WGSL = VS + /* wgsl */`
-struct U { a: vec4f, b: vec4f, c: vec4f };
+struct U { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f };
 // a: yaw, pitch, tan(fovY/2), window aspect   b: exposure, peak, knee, picture aspect   c: lod, mode, hspan, vspan
 // mode 0 = spherical (equirectangular, full or partial), 1 = cylindrical, 2 = flat image,
 //      3 = light probe as angular map (Debevec), 4 = light probe as mirror ball (photo of a chrome ball)
 //   flat:      a.x / a.y = picture position (0..1) in the middle of the window, a.z = half window height in picture heights
 //   spherical: hspan / vspan = angular size covered (rad);   cylindrical: hspan = angle covered, vspan = height / width * hspan
+// d: view perspective (not flat): x = 0 normal, 1 Piranesi, 2 Panini;  y = strength;  z / w = Piranesi: normal for |x| < z, strength of the cubic squeeze beyond
+// e: x = vertical shift of the picture plane (shift, verticals stay vertical; the rest of the tilt is a rotation in a.y),
+//    y = Piranesi exponent n of the squeeze, z = fisheye / planet half angle, w = screen fit strength (0 = off)
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var pano: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
 const PI = 3.14159265358979;
 const PROBE_MX = 1.0;
+// direction (camera frame, -z = ahead) for a point p of the normal picture plane (p = tan of the angles)
+fn camDir(p: vec2f) -> vec3f {
+  let m = u.d.x; let s = u.d.y;
+  if (m > 0.5 && m < 1.5) {   // Piranesi's perspective trick (Bruno Postle), horizontally only - verticals stay vertical:
+    // along a facade / street, equal elements are drawn as scaled copies (depth ~ -ln(x) instead of 1/x). Normal
+    // perspective for |x| < z (the middle, its width set in the panel). Outside, with v = ln(|x| / z), the depth is
+    // (e^-v - w v^n) / z (n = e.y, 1..6): equal to normal perspective up to the (n-1)th derivative at the border, so the squeeze sets in
+    // gently and grows towards the edge (straight sideways just beyond it). Each column shows one horizontal direction;
+    // its vertical scale follows as in Panini.
+    let ax = abs(p.x);
+    let rr = u.d.z;
+    var t = 1.0 / max(ax, 1e-6);
+    if (ax > rr) { let v = log(ax / rr); t = (exp(-v) - u.d.w * pow(v, u.e.y)) / rr; }
+    t = mix(1.0 / max(ax, 1e-6), t, s);
+    let phi = atan2(1.0, t);                    // horizontal angle from straight ahead (lateral 1, depth t; may pass 90 deg)
+    let sc = select(1.0, ax / max(sin(phi), 1e-6), ax > 1e-5);
+    return normalize(vec3f(sign(p.x) * sin(phi), p.y / sc, -cos(phi)));
+  }
+  if (m > 2.5) {              // 3 fisheye (equidistant), 4 little planet (stereographic); e.z = half angle at the top edge
+    let r = length(p) / u.a.z;
+    if (r < 1e-6) { return vec3f(0.0, 0.0, -1.0); }
+    var th = r * u.e.z;
+    if (m > 3.5) { th = 2.0 * atan(r * tan(0.5 * u.e.z)); }
+    return vec3f(p / length(p) * sin(th), -cos(th));
+  }
+  if (m > 1.5) {              // Panini / vedutismo (Hugin, Sharpless & Postle), d = s: verticals and radials straight
+    let dd = s;
+    let k = p.x * p.x / ((dd + 1.0) * (dd + 1.0));
+    let disc = k * k * dd * dd - (k + 1.0) * (k * dd * dd - 1.0);
+    let cl = (-k * dd + sqrt(max(disc, 0.0))) / (k + 1.0);
+    let sc = (dd + 1.0) / (dd + cl);
+    return normalize(vec3f(p.x / sc, p.y / sc, -cl));
+  }
+  return normalize(vec3f(p, -1.0));
+}
+fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+// Screen fit (the same as in the showreel; one slider for screens that cannot show the full range).
+// tone(): a smooth curve in stops - mid tones stay, the highlights above the knee (1.5 stops below the screen's
+// peak) keep the share r of their contrast, the deep shadows the share q.
+fn tone(x: f32, s: f32) -> f32 {
+  let k = 0.4;                                   // softness of the bends, in stops
+  let xk = log2(u.b.y) - 1.5 - 0.8 * s;           // the knee goes down with the slider
+  let xd = log2(0.18) - 1.5;
+  let r = max(0.02, 1.0 - 1.4 * s);
+  let q = 1.0 - 0.5 * s;
+  return x - (1.0 - r) * k * log2(1.0 + exp2((x - xk) / k)) + (1.0 - q) * k * log2(1.0 + exp2((xd - x) / k));
+}
+__AROUND__
+// a little local tone mapping on top of the curve: the surround goes through the curve, the detail on it keeps its
+// contrast; where a point differs much from its surround (an edge) it smoothly takes its own value - no halos
+const LOCAL = 0.85;
+fn fit(c: vec3f, uv: vec2f, dir: vec3f, s: f32) -> vec3f {
+  let L = lum(c);
+  if (L <= 1e-8) { return c; }
+  let x = log2(L);
+  let b0 = log2(max(around(uv, dir) * max(u.b.x, 1e-6), 1e-8));
+  let e = x - b0;
+  let b = b0 + e * smoothstep(1.25, 3.5, abs(e));
+  let y = mix(tone(x, s), tone(b, s) + (x - b), LOCAL);
+  return c * exp2(y - x);
+}
 fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
   let a = abs(c);
   return sign(c) * select(1.055 * pow(a, 1.0 / 2.4) - 0.055, 12.92 * a, a <= 0.0031308);
@@ -299,8 +402,10 @@ fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
   var dir = vec3f(0.0, 0.0, -1.0);
   if (u.c.y > 1.5 && u.c.y < 2.5) {
     uv = vec2f(u.a.x + ndc.x * u.a.z * u.a.w / u.b.w, u.a.y - ndc.y * u.a.z);
+    let lo = (uv.x - 0.5) * 2.0 * PI; let la = (0.5 - uv.y) * PI;     // cube maps: the direction of this 2:1 point
+    dir = vec3f(sin(lo) * cos(la), sin(la), -cos(lo) * cos(la));
   } else {
-    var d = normalize(vec3f(ndc.x * u.a.w * u.a.z, ndc.y * u.a.z, -1.0));
+    var d = camDir(vec2f(ndc.x * u.a.w * u.a.z, ndc.y * u.a.z + u.e.x));   // e.x: shift (tan of the tilt), the plane stays upright
     let cp = cos(u.a.y); let sp = sin(u.a.y);
     d = vec3f(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
     let cy = cos(u.a.x); let sy = sin(u.a.x);
@@ -324,18 +429,57 @@ fn enc(c: f32) -> f32 {   // extended sRGB transfer, sign preserving
   }
   var c = vec3f(0.0);
   if (all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) { c = textureSampleLevel(pano, smp, uv, u.c.x).rgb * u.b.x; }
-  // soft highlight shoulder on luminance (keeps hue), then hard limit at peak
+  if (u.e.w > 0.0) { c = fit(c, uv, dir, u.e.w); }
+  // soft highlight shoulder on luminance (keeps hue), then hard limit at peak (with the screen fit its curve does this)
   let pk = u.b.y; let k = u.b.z;
-  let L = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-  if (L > k) { let t = (L - k) / (pk - k); c *= (k + (pk - k) * t / (1.0 + t)) / L; }
+  let L = lum(c);
+  if (L > k && u.e.w <= 0.0) { let t = (L - k) / (pk - k); c *= (k + (pk - k) * t / (1.0 + t)) / L; }
   c = clamp(c, vec3f(0.0), vec3f(pk));
   return vec4f(enc(c.r), enc(c.g), enc(c.b), 1.0);
 }`;
 
+// the light around a point, blurred over a few degrees with a cubic B-spline (4 bilinear taps): smooth, no creases =
+// no steps in a sky.  Panoramas: texels of about 2 deg; flat pictures: about 1/48 of the width.
+const AROUND_2D = /* wgsl */`
+fn around(uv: vec2f, dir: vec3f) -> f32 {
+  let top = textureNumLevels(pano) - 1u;
+  let span = select(u.c.z, 1.6, u.c.y > 1.5 && u.c.y < 2.5);       // flat: as if it covered about 90 deg
+  let want = max(f32(textureDimensions(pano).x) / (180.0 * max(span, 0.1) / (2.0 * PI)), 1.0);
+  let lvl = min(u32(max(round(log2(want)), 0.0)), top);
+  let sz = vec2f(textureDimensions(pano, lvl));
+  let p = uv * sz - 0.5; let f = fract(p); let i = floor(p);
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let h0 = (i - 0.5 + w1 / g0) / sz; let h1 = (i + 1.5 + w3 / g1) / sz;
+  let lv = f32(lvl);
+  let c = (textureSampleLevel(pano, smp, vec2f(h0.x, h0.y), lv).rgb * g0.x + textureSampleLevel(pano, smp, vec2f(h1.x, h0.y), lv).rgb * g1.x) * g0.y
+        + (textureSampleLevel(pano, smp, vec2f(h0.x, h1.y), lv).rgb * g0.x + textureSampleLevel(pano, smp, vec2f(h1.x, h1.y), lv).rgb * g1.x) * g1.y;
+  return lum(c);
+}`;
+// cube maps: 3 x 3 bilinear taps around the direction, 1 deg apart, weights 1-2-1 (a smooth bump of about 2 deg)
+const AROUND_CUBE = /* wgsl */`
+fn around(uv: vec2f, d: vec3f) -> f32 {
+  let top = textureNumLevels(pano) - 1u;
+  let lvl = min(u32(max(round(log2(f32(textureDimensions(pano).x) / 90.0)), 0.0)), top);   // texels of about 1 deg
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.9);
+  let t1 = normalize(cross(d, up)); let t2 = cross(t1, d);
+  let a = PI / 180.0;
+  var c = vec3f(0.0);
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let w = f32(2 - abs(i)) * f32(2 - abs(j));
+      c += w * textureSampleLevel(pano, smp, normalize(d + t1 * (f32(i) * a) + t2 * (f32(j) * a)), f32(lvl)).rgb;
+    }
+  }
+  return lum(c / 16.0);
+}`;
+const VIEW_2D_WGSL = VIEW_WGSL.replace('__AROUND__', AROUND_2D);
 // cube map packages (full spheres): the same picture maths, sampled from a cube texture by direction
-const VIEW_CUBE_WGSL = VIEW_WGSL
+const VIEW_CUBE_WGSL = VIEW_WGSL.replace('__AROUND__', AROUND_CUBE)
   .replace('var pano: texture_2d<f32>;', 'var pano: texture_cube<f32>;')
-  .replace(/var c = vec3f\(0\.0\);\n  if \(all\(uv[^\n]*\n/, 'var c = textureSampleLevel(pano, smp, dir, u.c.x).rgb * u.b.x;\n');
+  .replace('textureSampleLevel(pano, smp, uv, u.c.x)', 'textureSampleLevel(pano, smp, dir, u.c.x)');
 
 function setInfo() {
   const lines = [statusLine];
@@ -343,8 +487,12 @@ function setInfo() {
   infoEl.textContent = lines.filter(Boolean).join('\n');
   const ab = $('ab');
   ab.textContent = SLOT_LABEL[S.active];
-  ab.classList.toggle('show', !!(slots.A && slots.B));
-  $('btnAB').hidden = !(slots.A && slots.B);
+  ab.classList.toggle('show', !!(slots.A && slots.B) && !SPLIT);
+  $('btnAB').hidden = !(slots.A && slots.B) || SPLIT;
+  for (const k of ['A', 'B']) {
+    const el = $('side' + k); el.classList.toggle('show', split());
+    if (slots[k]) el.textContent = slots[k].name;
+  }
 }
 
 async function initGPU() {
@@ -372,10 +520,10 @@ async function initGPU() {
       vertex: { module, entryPoint: 'vs' },
       fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] } });
   };
-  viewPipe = mk(VIEW_WGSL); cubePipe = mk(VIEW_CUBE_WGSL); decodePipe = mk(DECODE_WGSL); gainPipe = mk(GAIN_WGSL); mipPipe = mk(MIP_WGSL);
+  viewPipe = mk(VIEW_2D_WGSL); cubePipe = mk(VIEW_CUBE_WGSL); decodePipe = mk(DECODE_WGSL); gainPipe = mk(GAIN_WGSL); mipPipe = mk(MIP_WGSL);
   sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
                                    addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
-  ubo = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  ubo = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   syncUI(); setInfo();
 }
 
@@ -404,12 +552,14 @@ function makePanoTexture(W, H, pipe, entries) {
 }
 
 function setSlot(key, tex, w, h, name, autoEV, desc, cube = 0) {    // cube: face edge in px (0 = a 2D picture)
+  key = forceKey || key;
   const other = slots[key === 'A' ? 'B' : 'A'];
   if (!other) S.baseProj = null;
-  slots[key]?.tex.destroy();
-  slots[key] = { tex, w, h, name, autoEV, desc, cube,
+  slots[key]?.tex.destroy(); slots[key]?.ubo.destroy();
+  const ub = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // own: both may be drawn in one pass
+  slots[key] = { tex, w, h, name, autoEV, desc, cube, ubo: ub,
     bind: device.createBindGroup({ layout: (cube ? cubePipe : viewPipe).getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: ubo } },
+      { binding: 0, resource: { buffer: ub } },
       { binding: 1, resource: tex.createView(cube ? { dimension: 'cube' } : {}) },
       { binding: 2, resource: sampler }] }) };
   if (!other) {   // first image: set exposure and view; keep them when adding the comparison
@@ -547,6 +697,7 @@ async function loadPackage(meta, baseBlob, gainBlob) {
   setSlot('B', tex, W, H, meta.title || 'package', defEV,
     `${meta.title} · ${cube ? `cube 6×${cube}` : `${W}×${H}`}${projLabel()}${ldr ? ' · LDR' : ''} · ${mb(baseBlob.size + (ldr ? 0 : gainBlob.size))}${err} · ${ms.toFixed(0)} ms` +
     (preset ? ` · EV preset ${defEV}` : ''), cube);
+  if (forceKey === 'B') { syncUI(); setInfo(); redraw(); return; }   // linked view: the left picture's exposure and view stay
   if (preset) {   // applies to the A/B reference too
     if (slots.A) slots.A.autoEV = defEV;
     S.ev = defEV;
@@ -555,12 +706,15 @@ async function loadPackage(meta, baseBlob, gainBlob) {
   const mv = meta.view;                      // start view stored by the converter's preview ("Save start view")
   presetView = null;
   if (mv && S.proj === 'flat' && Number.isFinite(+mv.zoom)) presetView = { zoom: +mv.zoom, cx: +mv.cx, cy: +mv.cy };
-  else if (mv && S.proj !== 'flat' && Number.isFinite(+mv.yaw)) presetView = { yaw: +mv.yaw, pitch: +mv.pitch || 0, fov: +mv.fov || defaultFov() };
+  else if (mv && S.proj !== 'flat' && Number.isFinite(+mv.yaw)) {
+    presetView = { yaw: +mv.yaw, pitch: +mv.pitch || 0, fov: +mv.fov || defaultFov() };
+    for (const k of PERSP_VIEW_KEYS) if (mv[k] !== undefined) presetView[k] = mv[k];   // perspective, strength, shift ...
+  }
   applyView(presetView);
   const up = new URLSearchParams(location.search);       // ?yaw=&pitch=&fov= (flat: ?zoom=&cx=&cy=) override, e.g. to share a view
   const keys = S.proj === 'flat' ? ['zoom', 'cx', 'cy'] : ['yaw', 'pitch', 'fov'];
   if (keys.some((k) => up.has(k))) {
-    const base = presetView || {}, o = {};
+    const base = presetView || {}, o = { ...base };
     for (const k of keys) o[k] = up.has(k) ? +up.get(k) : base[k];
     applyView(o);
   }
@@ -568,6 +722,12 @@ async function loadPackage(meta, baseBlob, gainBlob) {
 }
 
 let presetEV = false;
+// Linked view (?src=…&src2=…): two pictures side by side, one camera, one exposure.  forceKey: the slot the picture
+// being loaded goes to (normally a package goes to B and a .hdr to A - the A/B comparison).
+const SPLIT = new URLSearchParams(location.search).has('src2');
+let forceKey = null;
+const split = () => SPLIT && !!(slots.A && slots.B);
+function viewW() { return canvas.clientWidth / (split() ? 2 : 1); }   // the width one picture is shown in
 const urlEV = parseFloat(new URLSearchParams(location.search).get('ev'));
 function applyUrlEV() { if (Number.isFinite(urlEV)) S.ev = urlEV; }
 
@@ -617,7 +777,7 @@ async function loadFiles(files) {
     // a new picture replaces what is shown; only a .hdr dropped together with a package is an A/B comparison
     const hdrs = files.filter((f) => /\.(hdr|pic)$/i.test(f.name));
     const ab = (json && hdrs.length) || hdrs.length > 1;
-    if (!ab && files.some((f) => /\.(hdr|pic|json|jpe?g|png|webp|avif)$/i.test(f.name)))
+    if (!ab && !forceKey && files.some((f) => /\.(hdr|pic|json|jpe?g|png|webp|avif)$/i.test(f.name)))
       for (const k of ['A', 'B']) if (slots[k]) { slots[k].tex.destroy(); slots[k] = null; }
     let refName = null;
     if (json) {
@@ -714,7 +874,8 @@ async function loadEmbedded() {
   }
 }
 
-async function loadURL(url, withRef) {
+async function loadURL(url, withRef, key = null) {
+  forceKey = key;
   try {
     // online: only panoramas of this site (same origin, below ./panos/) - not arbitrary addresses
     const online = document.documentElement.classList.contains('online-pano');
@@ -790,11 +951,13 @@ function setProjection(meta) {
   S.aspect = W / H; S.projSet = true;
 }
 // projections the button can switch through (lightprobes etc.); the picture's own type comes first
-const PROJ_NAMES = { sph: '360°', cyl: 'Cylinder', flat: 'Flat', angular: 'Angular map', mirror: 'Mirror ball' };
+const VIEW_NAMES = [['normal', 'Normal'], ['panini', 'Panini'], ['fisheye', 'Fisheye'], ['planet', 'Little planet'], ['piranesi', 'Piranesi (exp.)']];
+const PROJ_NAMES = { sph: '360°', cyl: 'Cylinder', flat: 'Flat picture', angular: 'Angular map', mirror: 'Mirror ball' };
 const isProbe = () => S.proj === 'angular' || S.proj === 'mirror';
 function projChoices() {
   const s = slots[S.active];
-  if (!s || s.cube) return [];
+  if (!s) return [];
+  if (s.cube) return ['sph', 'flat'];                    // a cube map is always a full sphere: as it is, or unrolled flat
   const base = S.baseProj ? S.baseProj.proj : S.proj, out = [base];
   if (Math.abs(s.w - 2 * s.h) <= 2) out.push('sph');
   out.push('mirror', 'angular', 'flat');
@@ -822,7 +985,7 @@ function coverV() { return S.proj === 'cyl' ? 2 * Math.atan(S.vspan / 2) : S.vsp
 function defaultFov() { return S.proj === 'flat' ? 90 : clampN(Math.min(90, coverV() / D2R), 15, 120); }
 function pictureAspect() { const s = slots[S.active]; return s ? s.w / s.h : S.aspect; }
 function flatHalf() {                        // half window height in picture heights (zoom 1 = the whole picture fits)
-  const asp = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
+  const asp = viewW() / Math.max(canvas.clientHeight, 1);
   return Math.max(0.5, 0.5 * pictureAspect() / asp) / S.zoom;
 }
 function projLabel() {
@@ -833,13 +996,28 @@ function projLabel() {
   return isFull360() && S.vspan >= Math.PI - 1e-3 ? '' : ` · partial ${+(S.hspan / D2R).toFixed(1)}°×${+(S.vspan / D2R).toFixed(1)}°`;
 }
 // keep the camera inside what the picture covers
+// Piranesi: normal for |x| < middle * half width, 90 deg sideways at 1.15 half widths; squeeze exponent n from 'soft'
+function pirParams() {
+  const mid = Math.max(0.02, Math.min(1, S.pirMid)), n = 1 + 5 * S.pirSoft, v90 = Math.log(1.15 / mid);
+  return { mid, n, c: Math.exp(-v90) / v90 ** n };
+}
+const SHIFT_EDGE = Math.tan(70 * Math.PI / 180);   // shift mode: the top / bottom picture edge stays within 70 deg up / down
+function shiftK() { return S.proj === 'flat' || isWide() ? 0 : S.shiftK; }
+const WIDE = { fisheye: 270, planet: 330 };              // fisheye / little planet: field of view (top to bottom) up to this
+function isWide() { return !!WIDE[S.persp] && S.proj !== 'flat'; }
+function tanHalf() { return Math.tan(Math.min(S.fov, 170) * Math.PI / 360); }   // picture-plane scale (wide modes: capped)
+function fovMax() { return S.proj === 'flat' || !S.persp || S.persp === 'normal' ? 120 : isWide() ? WIDE[S.persp] : 170; }
 function clampView() {
   if (S.proj === 'flat') { S.zoom = clampN(S.zoom, 0.05, 64); S.cx = clampN(S.cx, 0, 1); S.cy = clampN(S.cy, 0, 1); return; }
-  S.fov = clampN(S.fov, 15, 120);
-  const t = Math.tan(S.fov * Math.PI / 360), asp = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
+  S.fov = clampN(S.fov, 15, fovMax());
+  const t = tanHalf(), asp = viewW() / Math.max(canvas.clientHeight, 1);
   if (!isFull360()) { const m = Math.max(0, S.hspan / 2 - Math.atan(t * asp)); S.yaw = clampN(S.yaw, -m, m); }
   const pmax = ((S.proj === 'sph' && S.vspan >= Math.PI - 1e-3) || isProbe()) ? 1.55 : Math.max(0, coverV() / 2 - S.fov * Math.PI / 360);
   S.pitch = clampN(S.pitch, -pmax, pmax);
+  if (shiftK() > 0) {                // the shifted part of the tilt: beyond this a vertical picture plane is stretched too much
+    const smax = Math.atan(Math.max(0, SHIFT_EDGE - t)) / shiftK();
+    S.pitch = clampN(S.pitch, -smax, smax);
+  }
 }
 function applyView(v) {
   v = v || {};
@@ -849,9 +1027,19 @@ function applyView(v) {
     S.cy = clampN(v.cy === undefined || !Number.isFinite(+v.cy) ? 0.5 : +v.cy, 0, 1);
     return;
   }
+  // perspective of the start view (not stored as the user's own slider settings); none given = normal
+  S.persp = PERSP_DEF[v.persp] && v.persp !== 'normal' ? v.persp : 'normal';
+  loadPersp();
+  const num = (x, lo, hi) => (x === undefined || x === null || !Number.isFinite(+x) ? null : clampN(+x, lo, hi));
+  if (num(v.strength, 0, 1) !== null) S.perspK = num(v.strength, 0, 1);
+  if (num(v.shift, 0, 1) !== null) { S.shiftK = num(v.shift, 0, 1); if (S.shiftK > 0) S.shiftLast = S.shiftK; }
+  if (S.persp === 'piranesi') {
+    if (num(v.middle, 0, 1) !== null) S.pirMid = num(v.middle, 0, 1);
+    if (num(v.soft, 0, 1) !== null) S.pirSoft = num(v.soft, 0, 1);
+  }
   S.yaw = wrapDeg(+v.yaw || 0) * D2R;
   S.pitch = clampN(+v.pitch || 0, -88.8, 88.8) * D2R;
-  S.fov = clampN(+v.fov || defaultFov(), 15, 120);
+  S.fov = clampN(+v.fov || defaultFov(), 15, fovMax());
 }
 function syncView() {                        // live readout of the camera; not while a value is being typed
   const put = (id, text) => { const o = $(id); if (o.style.display !== 'none') o.value = text; };
@@ -876,25 +1064,37 @@ function frame() {
   const enc = device.createCommandEncoder();
   const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(),
     loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
-  const s = slots[S.active];
-  if (s) {
-    const peak = S.hdr ? S.peak : 1;
+  const peak = S.hdr ? Math.pow(S.peak, 1 - S.fit) * Math.pow(2, S.fit) : 1;   // the fit's curve ends lower: 2x at full strength
+  // linked view: left A, right B, a 2 px black gap; otherwise the active picture over the whole window
+  const parts = split() ? [[slots.A, 0, Math.floor(w / 2) - 1], [slots.B, Math.ceil(w / 2) + 1, w - Math.ceil(w / 2) - 1]]
+    : [[slots[S.active], 0, w]];
+  for (const [s, x0, vw] of parts) {
+    if (!s || vw < 1) continue;
     if (S.proj === 'flat') {
       const half = flatHalf();
       const lod = Math.log2(Math.max(2 * half * s.h / h, 1e-6));            // source texels per screen pixel
-      device.queue.writeBuffer(ubo, 0, new Float32Array([
-        S.cx, S.cy, half, w / h,
+      device.queue.writeBuffer(s.ubo, 0, new Float32Array([
+        S.cx, S.cy, half, vw / h,
         Math.pow(2, S.ev), peak, peak * 0.5, s.w / s.h,
-        lod, 2, 0, 0]));
+        lod, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, S.fit]));
     } else {
-      const t = Math.tan(S.fov * Math.PI / 360);
-      const lod = Math.log2((2 * t / h) / (s.cube ? 2 / s.cube : S.hspan / s.w));      // cube: a texel spans 2/face rad in the middle
-      device.queue.writeBuffer(ubo, 0, new Float32Array([
-        S.yaw, S.pitch, t, w / h,
+      const t = tanHalf();
+      // radians per screen pixel: rectilinear 2t/h in the middle; fisheye (theta = r F) 2F/h everywhere;
+      // little planet (theta = 2 atan(r T)) taken at r = 0.5, between the dense middle and the stretched rim
+      const Fh = S.fov * Math.PI / 360, T = Math.tan(Fh / 2);
+      const radPx = !isWide() || S.proj === 'flat' ? 2 * t / h
+        : S.persp === 'fisheye' ? 2 * Fh / h : (2 / h) * 2 * T / (1 + 0.25 * T * T);
+      const lod = Math.log2(radPx / (s.cube ? 2 / s.cube : S.hspan / s.w));      // cube: a texel spans 2/face rad in the middle
+      const sk = shiftK(), pp = pirParams();   // shift: this part of the tilt slides the upright picture plane, the rest turns it
+      device.queue.writeBuffer(s.ubo, 0, new Float32Array([
+        S.yaw, S.pitch * (1 - sk), t, vw / h,
         Math.pow(2, S.ev), peak, peak * 0.5, 0,
-        lod, { cyl: 1, angular: 3, mirror: 4 }[S.proj] || 0, S.hspan, S.vspan]));
+        lod, { cyl: 1, angular: 3, mirror: 4 }[S.proj] || 0, S.hspan, S.vspan,
+        { piranesi: 1, panini: 2, fisheye: 3, planet: 4 }[S.persp] || 0, S.perspK, pp.mid * t * vw / h, pp.c,
+        Math.tan(S.pitch * sk), pp.n, S.fov * Math.PI / 360, S.fit]));
     }
-    pass.setPipeline(s.cube && S.proj !== 'flat' ? cubePipe : viewPipe); pass.setBindGroup(0, s.bind); pass.draw(3);
+    pass.setViewport(x0, 0, vw, h, 0, 1);
+    pass.setPipeline(s.cube ? cubePipe : viewPipe); pass.setBindGroup(0, s.bind); pass.draw(3);
   }
   pass.end();
   device.queue.submit([enc.finish()]);
@@ -907,18 +1107,46 @@ function syncUI() {
   $('evOut').value = (S.ev > 0 ? '+' : '') + (Math.abs(S.ev * 10 - Math.round(S.ev * 10)) < 1e-6 ? S.ev.toFixed(1) : S.ev.toFixed(2));
   $('peak').value = S.peak; $('peakOut').value = (Number.isInteger(S.peak * 2) ? S.peak : +S.peak.toFixed(2)) + '×';
   $('peak').disabled = !S.hdr;
+  $('fit').value = 100 - Math.round(S.fit * 100); $('fitOut').value = (100 - Math.round(S.fit * 100)) + '%';   // shown the other way round: 100 % = full HDR
   const b = $('btnMode'); b.textContent = S.hdr ? 'HDR' : 'SDR'; b.classList.toggle('on', S.hdr);
   b.title = hdrOK ? 'Toggle HDR / SDR comparison' : 'HDR not available on this browser/display';
   $('btnAB').textContent = S.active === 'A' ? 'A → B' : 'B → A';
   const pc = projChoices();
-  $('btnProj').hidden = pc.length < 2;
-  $('btnProj').textContent = PROJ_NAMES[S.proj] || S.proj;
+  // one projection list (like other pano viewers): "View" = how it is drawn, "Picture is" = how the picture is read
+  const ps = $('projSel'), flatNow = S.proj === 'flat';
+  const views = VIEW_NAMES.filter(([v]) => v !== 'piranesi' || S.persp === 'piranesi');
+  const sig = [pc.join(), S.proj, S.persp, flatNow].join('|');
+  if (ps.dataset.sig !== sig) {                           // rebuild only when something in it changes
+    const g1 = document.createElement('optgroup'); g1.label = 'View';
+    for (const [v, name] of views) { const o = new Option(name, 'v:' + v); o.disabled = flatNow; g1.append(o); }
+    const g2 = document.createElement('optgroup'); g2.label = 'Picture is';
+    for (const p of pc) g2.append(new Option((p === S.proj ? '✓ ' : '\u2003') + (PROJ_NAMES[p] || p), 'p:' + p));
+    ps.replaceChildren(g1, ...(pc.length > 1 ? [g2] : []));
+    ps.dataset.sig = sig;
+  }
+  ps.hidden = pc.length === 0;
+  ps.value = flatNow ? 'p:flat' : 'v:' + S.persp;
+  $('lblPerspK').textContent = S.persp === 'panini' ? 'Panini' : 'Piranesi';
+  const pk = S.persp === 'panini' || S.persp === 'piranesi';
+  $('perspK').hidden = $('perspOut').hidden = !pk;
+  $('rowPersp').hidden = flatNow || !pk;                 // strength row: only Panini / Piranesi
+  $('rowPirMid').hidden = $('rowPirSoft').hidden = flatNow || S.persp !== 'piranesi';
+  $('exp').hidden = flatNow;
+  $('btnPiranesi').classList.toggle('on', S.persp === 'piranesi');
+  if (S.persp === 'piranesi') $('exp').open = true;
+  $('rowShift').hidden = flatNow || isWide();
+  $('pirMid').value = Math.round(S.pirMid * 100); $('pirMidOut').value = Math.round(S.pirMid * 100) + '%';
+  $('pirSoft').value = Math.round(S.pirSoft * 100); $('pirSoftOut').value = String(Math.round(S.pirSoft * 100));
+  $('shiftK').value = Math.round(S.shiftK * 100); $('shiftOut').value = Math.round(S.shiftK * 100) + '%';
+  $('perspK').value = S.perspK;
+  $('perspOut').value = S.persp === 'panini' ? 'd ' + S.perspK.toFixed(2) : Math.round(S.perspK * 100) + '%';
+  $('perspK').title = S.persp === 'panini' ? 'Panini strength d (0 = normal perspective, 1 = classic Panini)' : 'Blend normal ↔ Piranesi';
   $('btnAuto').textContent = presetEV ? 'Reset EV' : 'Auto EV';
   $('btnAuto').title = presetEV ? 'Back to the exposure preset stored in pano.json' : 'Automatic exposure (log-average to mid grey)';
 }
 
 function toggleAB() {
-  if (!(slots.A && slots.B)) return;
+  if (!(slots.A && slots.B) || SPLIT) return;
   S.active = S.active === 'A' ? 'B' : 'A';
   syncUI(); setInfo(); redraw();
 }
@@ -926,6 +1154,32 @@ function toggleAB() {
 // --- UI events -----------------------------------------------------------
 $('ev').addEventListener('input', (e) => { S.ev = +e.target.value; syncUI(); redraw(); });
 $('peak').addEventListener('input', (e) => { S.peak = +e.target.value; store.set('peak', S.peak); syncUI(); redraw(); });
+function setFit(v) { S.fit = Math.min(1, Math.max(0, v / 100)); try { localStorage.setItem(FIT_KEY, String(Math.round(S.fit * 100))); } catch {} }
+$('fit').addEventListener('input', (e) => { setFit(100 - +e.target.value); syncUI(); redraw(); });
+function setPersp(p) {
+  S.persp = p;
+  loadPersp();
+  if (S.persp === 'fisheye') S.fov = 180;                    // a sensible start for the wide views
+  if (S.persp === 'planet') { S.fov = 300; S.pitch = -1.55; }
+  syncUI(); redraw();
+}
+$('btnPiranesi').addEventListener('click', (e) => {       // experimental: Piranesi on / off (off = normal)
+  S.persp = S.persp === 'piranesi' ? 'normal' : 'piranesi'; loadPersp(); syncUI(); redraw(); e.currentTarget.blur();
+});
+$('exp').open = store.get('exp.open', false);
+$('exp').addEventListener('toggle', () => store.set('exp.open', $('exp').open));
+function loadPersp() {                 // strength and shift as last used with this perspective
+  const d = PERSP_DEF[S.persp] || PERSP_DEF.normal;
+  S.perspK = store.get('k.' + S.persp, d.k); S.shiftK = store.get('shift.' + S.persp, d.shift);
+  S.shiftLast = S.shiftK > 0 ? S.shiftK : (d.shift || 1);
+}
+loadPersp();
+function setShift(k) { S.shiftK = k; if (k > 0) S.shiftLast = k; store.set('shift.' + S.persp, k); syncUI(); redraw(); }
+function toggleShift() { setShift(S.shiftK > 0 ? 0 : S.shiftLast); }
+$('shiftK').addEventListener('input', (e) => setShift(+e.target.value / 100));
+$('pirMid').addEventListener('input', (e) => { S.pirMid = +e.target.value / 100; store.set('pir.mid', S.pirMid); syncUI(); redraw(); });
+$('pirSoft').addEventListener('input', (e) => { S.pirSoft = +e.target.value / 100; store.set('pir.soft', S.pirSoft); syncUI(); redraw(); });
+$('perspK').addEventListener('input', (e) => { S.perspK = +e.target.value; store.set('k.' + S.persp, S.perspK); syncUI(); redraw(); });
 // double-click a value to type it (Enter/click away = apply, Esc = cancel); clamped to the slider range
 function makeEditable(outEl, rangeEl, get, set) {
   outEl.addEventListener('dblclick', (e) => {
@@ -957,10 +1211,14 @@ makeEditable($('yawOut'), { id: 'yaw', get min() { return isFlat() ? 0 : -360; }
   () => isFlat() ? S.cx * 100 : wrapDeg(S.yaw / D2R), (v) => { if (isFlat()) S.cx = v / 100; else S.yaw = wrapDeg(v) * D2R; });
 makeEditable($('pitchOut'), { id: 'tilt', get min() { return isFlat() ? 0 : -88.8; }, get max() { return isFlat() ? 100 : 88.8; }, disabled: false },
   () => isFlat() ? S.cy * 100 : S.pitch / D2R, (v) => { if (isFlat()) S.cy = v / 100; else S.pitch = v * D2R; });
-makeEditable($('fovOut'), { id: 'fov', get min() { return isFlat() ? 5 : 15; }, get max() { return isFlat() ? 6400 : 120; }, disabled: false },
+makeEditable($('fovOut'), { id: 'fov', get min() { return isFlat() ? 5 : 15; }, get max() { return isFlat() ? 6400 : fovMax(); }, disabled: false },
   () => isFlat() ? S.zoom * 100 : S.fov, (v) => { if (isFlat()) S.zoom = v / 100; else S.fov = v; });
-$('btnProj').addEventListener('click', cycleProj);
-$('btnResetView').addEventListener('click', () => { applyView(presetView); redraw(); });
+$('projSel').addEventListener('change', (e) => {
+  const [kind, v] = e.target.value.split(':');
+  if (kind === 'p') setProj(v); else setPersp(v);
+  syncUI(); e.target.blur();
+});
+$('btnResetView').addEventListener('click', () => { applyView(presetView); syncUI(); redraw(); });
 
 // "Save start view": only offered when the page was opened from the converter's local preview (?save=<secret>)
 const SAVE_TOKEN = new URLSearchParams(location.search).get('save');
@@ -970,6 +1228,11 @@ $('btnSaveView').addEventListener('click', async () => {
   if (!src) return;
   const view = S.proj === 'flat' ? { zoom: +S.zoom.toFixed(3), cx: +S.cx.toFixed(4), cy: +S.cy.toFixed(4) }
     : { yaw: +wrapDeg(S.yaw / D2R).toFixed(1), pitch: +(S.pitch / D2R).toFixed(1), fov: +S.fov.toFixed(1) };
+  if (S.proj !== 'flat') {               // the perspective belongs to the start view; normal without shift = nothing extra
+    if (S.persp !== 'normal') { view.persp = S.persp; view.strength = +S.perspK.toFixed(2); }
+    if (S.shiftK > 0) view.shift = +S.shiftK.toFixed(2);
+    if (S.persp === 'piranesi') { view.middle = +S.pirMid.toFixed(2); view.soft = +S.pirSoft.toFixed(2); }
+  }
   const label = 'Save start view';
   try {
     const r = await fetch(new URL(src.replace(/pano\.json$/, 'save'), location.href), {
@@ -982,6 +1245,14 @@ $('btnSaveView').addEventListener('click', async () => {
   setTimeout(() => { btn.textContent = label; }, 2200);
 });
 makeEditable($('peakOut'), $('peak'), () => S.peak, (v) => { S.peak = v; store.set('peak', S.peak); });
+makeEditable($('fitOut'), $('fit'), () => 100 - Math.round(S.fit * 100), (v) => setFit(100 - v));
+// the perspective sliders: double-click the number to type it (shift / middle / soft in percent, Panini d 0..1)
+makeEditable($('shiftOut'), $('shiftK'), () => S.shiftK * 100, (v) => setShift(v / 100));
+makeEditable($('pirMidOut'), $('pirMid'), () => S.pirMid * 100, (v) => { S.pirMid = v / 100; store.set('pir.mid', S.pirMid); });
+makeEditable($('pirSoftOut'), $('pirSoft'), () => S.pirSoft * 100, (v) => { S.pirSoft = v / 100; store.set('pir.soft', S.pirSoft); });
+makeEditable($('perspOut'), { id: 'strength', get min() { return 0; }, get max() { return S.persp === 'panini' ? 1 : 100; }, disabled: false },
+  () => (S.persp === 'panini' ? S.perspK : S.perspK * 100),
+  (v) => { S.perspK = S.persp === 'panini' ? v : v / 100; store.set('k.' + S.persp, S.perspK); });
 $('btnMode').addEventListener('click', () => { if (hdrOK) { S.hdr = !S.hdr; syncUI(); redraw(); } });
 $('btnAuto').addEventListener('click', () => { const s = slots[S.active]; if (s) { S.ev = Math.round(s.autoEV * 10) / 10; syncUI(); redraw(); } });
 $('btnAB').addEventListener('click', toggleAB);
@@ -1012,6 +1283,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'h') $('ui').classList.toggle('hidden');
   else if (k === 'b' || k === ' ') toggleAB();
   else if (k === 'p') cycleProj();
+  else if (k === 'v' && S.proj !== 'flat') toggleShift();
   else if (k === 'arrowleft') nudge(-1, 0);
   else if (k === 'arrowright') nudge(1, 0);
   else if (k === 'arrowup') nudge(0, 1);
@@ -1041,7 +1313,7 @@ function spinStep(now) {
     const per = 2 * flatHalf();
     S.cx += spin.vx * rate * per / pictureAspect(); S.cy += spin.vy * rate * per;
   } else {
-    const view = 2 * Math.tan(S.fov * Math.PI / 360);
+    const view = 2 * tanHalf();
     S.yaw += spin.vx * rate * view;
     S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch - spin.vy * rate * view));
   }
@@ -1070,7 +1342,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     const dist = Math.hypot(a.x - b.x, a.y - b.y);
-    if (pinchDist) { if (S.proj === 'flat') S.zoom *= dist / pinchDist; else S.fov = Math.min(120, Math.max(15, S.fov * pinchDist / dist)); }
+    if (pinchDist) { if (S.proj === 'flat') S.zoom *= dist / pinchDist; else S.fov = Math.min(fovMax(), Math.max(15, S.fov * pinchDist / dist)); }
     pinchDist = dist; redraw(); return;
   }
   if (S.proj === 'flat') {                   // pan the picture
@@ -1079,7 +1351,7 @@ canvas.addEventListener('pointermove', (e) => {
     S.cy -= (cur.y - prev.y) * per;
     redraw(); return;
   }
-  const anglePerPx = 2 * Math.tan(S.fov * Math.PI / 360) / canvas.clientHeight;
+  const anglePerPx = 2 * tanHalf() / canvas.clientHeight;
   S.yaw -= (cur.x - prev.x) * anglePerPx;
   S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch + (cur.y - prev.y) * anglePerPx));
   redraw();
@@ -1092,7 +1364,7 @@ canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (S.proj === 'flat') S.zoom *= Math.exp(-e.deltaY * 0.001);
-  else S.fov = Math.min(120, Math.max(15, S.fov * Math.exp(e.deltaY * 0.001)));
+  else S.fov = Math.min(fovMax(), Math.max(15, S.fov * Math.exp(e.deltaY * 0.001)));
   redraw();
 }, { passive: false });
 
@@ -1172,6 +1444,8 @@ initGPU().then(() => {
   redraw();
   const q = new URLSearchParams(location.search);
   if (window.__PANO__) loadEmbedded();
+  else if (SPLIT && q.get('src')) loadURL(q.get('src'), false, 'A').then(() => loadURL(q.get('src2'), false, 'B'))
+    .then(() => { forceKey = null; document.title = `${slots.A?.name || ''} | ${slots.B?.name || ''} – HDR Pano Viewer`; setInfo(); redraw(); });
   else if (q.get('src')) loadURL(q.get('src'), q.has('ref'));
 }).catch((e) => {
   statusLine = 'Error: ' + e.message; setInfo(); $('dropSub').textContent = e.message;

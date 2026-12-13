@@ -105,6 +105,32 @@ def type_label(m):
 
 KEEP = object()            # "leave this property of the package as it is" (apply_meta)
 FOV_MIN, FOV_MAX, PITCH_MAX = 15.0, 120.0, 88.8      # the limits of viewer.html
+FOV_MAX_PERSP = 170.0                                 # ... with Panini / Piranesi
+PERSPECTIVES = ("piranesi", "panini", "fisheye", "planet")
+FOV_MAX_WIDE = {"fisheye": 270.0, "planet": 330.0}    # the viewer's fisheye / little planet
+
+
+def persp_part(data):
+    """The optional perspective part of a start view (viewer: perspective, strength, shift, Piranesi middle / soft)."""
+    out = {}
+    def num(k):
+        try:
+            x = float(data[k])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return round(min(1.0, max(0.0, x)), 3) if x == x else None
+    p = data.get("persp")
+    if p in PERSPECTIVES:
+        out["persp"] = p
+        if num("strength") is not None:
+            out["strength"] = num("strength")
+        if p == "piranesi":
+            for k in ("middle", "soft"):
+                if num(k) is not None:
+                    out[k] = num(k)
+    if num("shift"):
+        out["shift"] = num("shift")
+    return out
 
 
 def default_fov(m):
@@ -247,8 +273,10 @@ def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=
     if view and cur is not None:
         c = dict(zip(("yaw", "pitch", "fov"), cur))
         c.update({k: v for k, v in view.items() if v is not None})
+        pp = persp_part(m.get("view") or {})            # a perspective saved from the viewer stays
+        fmax = FOV_MAX_WIDE.get(pp.get("persp"), FOV_MAX_PERSP if pp.get("persp") else FOV_MAX)
         m["view"] = dict(yaw=round(((c["yaw"] + 180) % 360) - 180, 2), pitch=round(max(-PITCH_MAX, min(PITCH_MAX, c["pitch"])), 2),
-                         fov=round(max(FOV_MIN, min(FOV_MAX, c["fov"])), 2))
+                         fov=round(max(FOV_MIN, min(fmax, c["fov"])), 2), **pp)
     if groups is not KEEP:
         if groups:
             m["groups"] = list(groups)
@@ -277,6 +305,10 @@ def describe(pkg, seconds=None):
     view = ""
     if isinstance(v, dict) and "yaw" in v:
         view = f" · view {v['yaw']:g}°/{v['pitch']:g}°/{v['fov']:g}°"
+        if v.get("persp"):
+            view += f" {v['persp'].capitalize()} {v.get('strength', 1):g}"
+        if v.get("shift"):
+            view += f" shift {round(100 * v['shift'])} %"
     elif isinstance(v, dict) and "zoom" in v:
         view = f" · view zoom {v['zoom']:g}"
     quality = (f"error {st.get('errMeanStops', 0):.3f}/{st.get('errP99Stops', 0):.3f} stops" if m.get("gain")
@@ -423,15 +455,16 @@ class PreviewServer:
         return round(v, 2)
 
     def save_view(self, pkg, data):
-        """Write the start view (yaw / tilt / fov in degrees) and start exposure into pano.json."""
+        """Write the start view (yaw / tilt / fov in degrees, optional perspective / shift) and start exposure into pano.json."""
         ev = self._num(data["viewExposure"], -20, 20)
         with self.lock:
             m = read_meta(pkg)
             if m.get("projection") == "flat":
                 view = dict(zoom=self._num(data["zoom"], 0.05, 64), cx=self._num(data["cx"], 0, 1), cy=self._num(data["cy"], 0, 1))
             else:
+                pp = persp_part(data)
                 view = dict(yaw=self._num(data["yaw"], -360, 360), pitch=self._num(data["pitch"], -90, 90),
-                            fov=self._num(data["fov"], 15, 120))
+                            fov=self._num(data["fov"], 15, FOV_MAX_WIDE.get(pp.get("persp"), FOV_MAX_PERSP if pp.get("persp") else FOV_MAX)), **pp)
             m["view"] = view
             m["viewExposure"] = ev
             with open(os.path.join(pkg, "pano.json"), "w", encoding="utf-8") as f:
@@ -497,7 +530,7 @@ class PreviewServer:
             def log_message(self, *a):
                 pass
 
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = serve_local(Handler, 47812)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -959,7 +992,6 @@ class DefaultsDialog(tk.Toplevel):
         f.pack()
         self.app = app
         self._t0 = app.v_template.get().strip()
-        self._th0 = app.v_thumb.get().strip()
         ttk.Label(f, text="Start exposure (EV)").grid(row=0, column=0, sticky="w", pady=5)
         ttk.Entry(f, textvariable=app.v_ev, width=8).grid(row=0, column=1, sticky="w", padx=10)
         ttk.Label(f, text="0 = scene values as they are, empty = automatic", style="Hint.TLabel").grid(row=0, column=2, sticky="w")
@@ -995,11 +1027,6 @@ class DefaultsDialog(tk.Toplevel):
             row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Button(tb, text="Save the standard template as…", command=self._save_default_template).grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        th = ttk.Frame(f)
-        th.grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        ttk.Label(th, text="Pictures in the list: width").pack(side="left")
-        ttk.Spinbox(th, from_=0, to=480, increment=16, textvariable=app.v_thumb, width=5).pack(side="left", padx=6)
-        ttk.Label(th, text="px  (0 = none; the row gets half of it as height)", style="Hint.TLabel").pack(side="left")
         ttk.Button(f, text="OK", style="Primary.TButton", command=self._ok).grid(row=6, column=2, sticky="e", pady=(12, 0))
         self.bind("<Return>", lambda e: self._ok())
         self.grab_set()
@@ -1025,30 +1052,22 @@ class DefaultsDialog(tk.Toplevel):
         if t and not os.path.isfile(t):
             messagebox.showerror("Overview template", f"The file does not exist:\n{t}", parent=self)
             return
-        try:
-            if not 0 <= int(self.app.v_thumb.get()) <= 480:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Pictures in the list", "The width must be a whole number between 0 and 480 pixels.", parent=self)
-            return
         changed = t != self._t0
-        thumb_changed = self.app.v_thumb.get().strip() != self._th0
         self.app._save_settings()
         self.destroy()
-        if thumb_changed:
-            self.app.apply_thumb_size()
         if changed:
             self.app.rebuild_overview()
 
 
 class MergeDialog(tk.Toplevel):
     """Merge a bracketed series (JPG / TIFF / PNG) into one HDR; the result goes into the main list."""
-    STEPS = {"estimate automatically": None, "0.5 EV": 0.5, "0.7 EV (2/3 stop)": 2 / 3, "1 EV": 1.0, "1.5 EV": 1.5, "2 EV": 2.0, "3 EV": 3.0}
+    STEPS = {"automatic (EXIF, else estimated)": None, "0.5 EV": 0.5, "0.7 EV (2/3 stop)": 2 / 3, "1 EV": 1.0, "1.5 EV": 1.5, "2 EV": 2.0, "3 EV": 3.0}
 
-    def __init__(self, app, files=()):
+    def __init__(self, app, files=(), replace_iid=None):
         super().__init__(app.root)
         self.app = app
-        self.title("Merge brackets")
+        self.replace_iid = replace_iid               # merge, then the result becomes the new picture of this package
+        self.title("Merge brackets" if not replace_iid else "Merge brackets - new picture for a package")
         self.transient(app.root)
         self.geometry("600x660")
         self.minsize(560, 600)
@@ -1064,7 +1083,9 @@ class MergeDialog(tk.Toplevel):
         hd.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.l_head = ttk.Label(hd, text="", style="Head.TLabel")
         self.l_head.pack(anchor="w")
-        ttk.Checkbutton(hd, text="Batch: several pictures", variable=self.v_batch, command=self._mode_changed).pack(anchor="w", pady=(4, 0))
+        self.c_batch = ttk.Checkbutton(hd, text="Batch: several pictures", variable=self.v_batch, command=self._mode_changed)
+        if not replace_iid:
+            self.c_batch.pack(anchor="w", pady=(4, 0))
         self.lb = tk.Listbox(f, selectmode="extended", height=6, activestyle="none")
         self.lb.grid(row=1, column=0, sticky="nsew", pady=6)
         side = ttk.Frame(f)
@@ -1080,7 +1101,7 @@ class MergeDialog(tk.Toplevel):
         opt = ttk.LabelFrame(f, text="Options", padding=8)
         opt.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         opt.columnconfigure(1, weight=1)
-        self.v_step = tk.StringVar(value="estimate automatically")
+        self.v_step = tk.StringVar(value="automatic (EXIF, else estimated)")
         ttk.Label(opt, text="Exposure step").grid(row=0, column=0, sticky="w", pady=3)
         ttk.Combobox(opt, textvariable=self.v_step, values=list(self.STEPS), width=22, state="readonly").grid(row=0, column=1, sticky="w", padx=8)
         ttk.Label(opt, text="If you know it (e.g. a +-2 EV bracket) choose it: the highlights and colours get noticeably better.",
@@ -1096,6 +1117,10 @@ class MergeDialog(tk.Toplevel):
         self.c_replace = ttk.Checkbutton(opt, text="Replace results that already exist (otherwise those series are skipped)",
                                          variable=self.v_replace)
         self.c_replace.grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.c_addlist = ttk.Checkbutton(opt, text="Add the result to the list (convert it into a package)",
+                                         variable=app.v_merge_add, command=app._save_settings)
+        if not replace_iid:
+            self.c_addlist.grid(row=5, column=0, columnspan=2, sticky="w", pady=(2, 0))
 
         self.v_out = tk.StringVar()
         self.l_out = ttk.Label(f, text="Save HDR as")
@@ -1128,6 +1153,9 @@ class MergeDialog(tk.Toplevel):
         b = self.v_batch.get()
         self.l_head.config(text="Exposures of SEVERAL pictures (grouped by file name)" if b
                            else "Exposures of ONE picture (2 or more, any order)")
+        if self.replace_iid:
+            name = os.path.basename(self.app.jobs.get(self.replace_iid, {}).get("pkg") or "")
+            self.l_head.config(text=f"Exposures for a new picture of '{name}' (title, start view, groups … stay)")
         if b:
             self.c_replace.grid()
             self.l_out.config(text="Results are saved next to the sources as <name>_merged.hdr")
@@ -1176,9 +1204,8 @@ class MergeDialog(tk.Toplevel):
         self._changed()
 
     def default_out(self):
-        d = os.path.dirname(self.paths[0])
-        name = os.path.basename(d) or os.path.splitext(os.path.basename(self.paths[0]))[0]
-        return os.path.join(d, f"{name}_merged.hdr")
+        d = os.path.dirname(self.paths[0])          # named after the series like in batch mode, not after the folder
+        return os.path.join(d, f"{merge.series_name(self.paths)}_merged.hdr")
 
     def _changed(self):
         n = len(self.paths)
@@ -1282,7 +1309,7 @@ class MergeDialog(tk.Toplevel):
                     self.b_go.state(["!disabled"])
                     if kind == "batchdone":
                         done, failed, skipped = msg
-                        if done:
+                        if done and self.app.v_merge_add.get():
                             self.app.add_files(done)
                         note = f"batch: {len(done)} merged HDR(s) written" + (f", {len(skipped)} skipped (already there)" if skipped else "") \
                             + (f", FAILED: {', '.join(failed)}" if failed else "")
@@ -1296,8 +1323,11 @@ class MergeDialog(tk.Toplevel):
                         return
                     if kind == "done":
                         self.result = msg
-                        self.app.add_files([msg])
                         self.app.say(f"merged HDR written: {msg}")
+                        if self.replace_iid:
+                            self.app.replace_picture(self.replace_iid, msg)
+                        elif self.app.v_merge_add.get():
+                            self.app.add_files([msg])
                         self.destroy()
                         return
                     self.l_state.config(text="Failed: " + msg)
@@ -1321,25 +1351,114 @@ COLS = (("#0", "Panorama", 270, "w"), ("title", "Title", 190, "w"), ("type", "Ty
         ("status", "Status", 76, "center"))
 
 
+class ScrollHost(ttk.Frame):
+    """The whole window content in a scrollable area: the window can be made as small as you like; when the content
+    no longer fits, scroll bars appear (only then).  Bigger than needed: the content stretches as before."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.hsb = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=self.vsb.set, xscrollcommand=self.hsb.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+        self.inner = ttk.Frame(self.canvas)
+        self.win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self._pending = False
+        self.canvas.bind("<Configure>", lambda _e: self._later())
+        self.inner.bind("<Configure>", lambda _e: self._later())
+
+    def _later(self):
+        if not self._pending:
+            self._pending = True
+            self.after_idle(self._fit)
+
+    def _fit(self):
+        self._pending = False
+        need_w, need_h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
+        cw, ch = self.winfo_width(), self.winfo_height()          # the whole area (scroll bars may take some of it)
+        sbw = self.vsb.winfo_reqwidth()
+        need_v = need_h > ch
+        need_h_bar = need_w > cw - (sbw if need_v else 0)
+        need_v = need_h > ch - (self.hsb.winfo_reqheight() if need_h_bar else 0)
+        for bar, on, kw in ((self.vsb, need_v, dict(row=0, column=1, sticky="ns")),
+                            (self.hsb, need_h_bar, dict(row=1, column=0, sticky="ew"))):
+            if on and not bar.winfo_ismapped():
+                bar.grid(**kw)
+            elif not on and bar.winfo_ismapped():
+                bar.grid_remove()
+        vw = max(1, cw - (sbw if need_v else 0))
+        vh = max(1, ch - (self.hsb.winfo_reqheight() if need_h_bar else 0))
+        w, h = max(vw, need_w), max(vh, need_h)
+        self.canvas.itemconfigure(self.win, width=w, height=h)
+        self.canvas.configure(scrollregion=(0, 0, w, h))
+        if not need_v:
+            self.canvas.yview_moveto(0)
+        if not need_h_bar:
+            self.canvas.xview_moveto(0)
+
+
 class ColumnBar(tk.Frame):
     """The list's own heading row (click = sort) with a small search field under every heading, aligned with the Treeview columns.
     Typing in a field filters the list live (the typed text is searched anywhere in that column)."""
 
-    def __init__(self, parent, cols, on_sort, on_filter, sc=1.0):
+    EDGE = 6                                   # px around a heading border that grab it (drag = column width)
+
+    def __init__(self, parent, cols, on_sort, on_filter, sc=1.0, on_resize=None):
         super().__init__(parent)
         self.cols, self.on_sort, self.on_filter, self.tree = cols, on_sort, on_filter, None
+        self.on_resize, self._drag = on_resize, None
         self.hh, self.eh = int(24 * sc), int(22 * sc)
         self.configure(height=self.hh + self.eh + 3)
         self.pack_propagate(False)
         self.heads, self.entries, self.vars = {}, {}, {}
         for col, text, _w, _a in cols:
             lab = ttk.Label(self, text=text, anchor="center", relief="groove", cursor="hand2")
-            lab.bind("<Button-1>", lambda e, c=col: self.on_sort(c))
+            lab.bind("<Motion>", lambda e, c=col: self._hover(e, c))
+            lab.bind("<ButtonPress-1>", lambda e, c=col: self._press(e, c))
+            lab.bind("<B1-Motion>", self._move)
+            lab.bind("<ButtonRelease-1>", lambda e, c=col: self._release(e, c))
             var = tk.StringVar()
             var.trace_add("write", lambda *a: self.on_filter())
             ent = ttk.Entry(self, textvariable=var, font=("Segoe UI", 8))
             ent.bind("<Escape>", lambda e, v=var: v.set(""))
             self.heads[col], self.entries[col], self.vars[col] = lab, ent, var
+
+    def _edge_col(self, e, col):
+        """The column whose right border is under the mouse (the left border of a heading = the column before it)."""
+        ids = [c[0] for c in self.cols]
+        w = e.widget.winfo_width()
+        if e.x >= w - self.EDGE:
+            return col
+        if e.x <= self.EDGE and ids.index(col) > 0:
+            return ids[ids.index(col) - 1]
+        return None
+
+    def _hover(self, e, col):
+        if not self._drag:
+            e.widget.config(cursor="sb_h_double_arrow" if self._edge_col(e, col) else "hand2")
+
+    def _press(self, e, col):
+        c = self._edge_col(e, col)
+        self._drag = (c, e.x_root, int(self.tree.column(c, "width"))) if c and self.tree else None
+
+    def _move(self, e):
+        if self._drag:
+            c, x0, w0 = self._drag
+            self.tree.column(c, width=max(30, w0 + e.x_root - x0), stretch=False)
+            self.relayout()
+
+    def _release(self, e, col):
+        if self._drag:
+            c = self._drag[0]
+            self._drag = None
+            if self.on_resize:
+                self.on_resize(c, int(self.tree.column(c, "width")))
+            return
+        if 0 <= e.x <= e.widget.winfo_width() and 0 <= e.y <= e.widget.winfo_height():
+            self.on_sort(col)
 
     def attach(self, tree):
         self.tree = tree
@@ -1377,6 +1496,36 @@ class ColumnBar(tk.Frame):
             self.heads[c].config(text=text + (("  ▼" if reverse else "  ▲") if c == col else ""))
 
 
+
+class _Server(http.server.ThreadingHTTPServer):
+    allow_reuse_address = False          # Windows: with reuse, a port another program listens on would be "free"
+    daemon_threads = True
+
+
+def serve_local(handler, preferred):
+    """HTTP server on 127.0.0.1: the same port every time if it is free (the browser keeps this program's viewer
+    settings - screen fit, peak - per address), otherwise any free port"""
+    try:
+        return _Server(("127.0.0.1", preferred), handler)
+    except OSError:
+        return _Server(("127.0.0.1", 0), handler)
+
+
+def set_window_icon(root, name):
+    """the program's own icon for this window and every dialog it opens (name.ico on Windows, name.png elsewhere)"""
+    for d in (getattr(sys, "_MEIPASS", None), os.path.dirname(os.path.abspath(__file__))):
+        if not d:
+            continue
+        try:
+            if sys.platform == "win32" and os.path.isfile(os.path.join(d, name + ".ico")):
+                root.iconbitmap(default=os.path.join(d, name + ".ico"))
+                return
+            if os.path.isfile(os.path.join(d, name + ".png")):
+                root.iconphoto(True, tk.PhotoImage(master=root, file=os.path.join(d, name + ".png")))
+                return
+        except tk.TclError:
+            pass
+
 class App:
     """Layout: toolbar (add / save to / defaults) - list on the left (it is also the drop area) - inspector on the right
     that only shows what matters for the selected picture (type, start exposure, ONE main button, preview) -
@@ -1384,6 +1533,7 @@ class App:
 
     def __init__(self, root):
         self.root = root
+        set_window_icon(root, "converter_icon")
         self.jobs = {}                   # tree item id -> dict(src, pkg, out, ev, width, ref, frame, proj, hfov, vfov, state, details)
         self.todo = queue.Queue()
         self.events = queue.Queue()
@@ -1393,6 +1543,8 @@ class App:
         self.v_width = tk.StringVar(value="8192")
         self.v_ref = tk.BooleanVar(value=False)
         self.v_cube = tk.BooleanVar(value=True)
+        self.v_merge_add = tk.BooleanVar(value=True)     # Merge brackets: put the result into the list (convert it)
+        self.colw = {}                                  # column widths dragged by the user (at 100 % zoom)
         self.v_nadir = tk.StringVar(value="")
         self.v_workers = tk.StringVar(value=str(default_workers()))
         self.v_thumb = tk.StringVar(value="96")          # width of the little picture in the list (0 = none)
@@ -1416,9 +1568,53 @@ class App:
         root.after(100, self._pump)
         root.protocol("WM_DELETE_WINDOW", self._close)
 
+    # ------------------------------------------------------------------ menu bar (style: every setting under "Options")
+    LIST_SIZES = ((0, "None"), (64, "Small (64 px)"), (96, "Medium (96 px)"), (160, "Large (160 px)"), (240, "Very large (240 px)"))
+
+    def _build_menu(self):
+        import quickbrowse
+        mb = tk.Menu(self.root)
+        fm = tk.Menu(mb, tearoff=0)
+        fm.add_command(label="Add images…", command=self.choose_files)
+        fm.add_command(label="Browse with preview…", command=self.browse_preview)
+        fm.add_command(label="Merge brackets…", command=lambda: MergeDialog(self))
+        fm.add_separator()
+        fm.add_command(label="Change the output folder…", command=self.pick_out)
+        fm.add_separator()
+        fm.add_command(label="Exit", command=self._close)
+        mb.add_cascade(label="File", menu=fm)
+        om = tk.Menu(mb, tearoff=0)
+        om.add_command(label="Defaults for new images…", command=lambda: DefaultsDialog(self))
+        om.add_separator()
+        self.v_thumb_menu = tk.StringVar(value=self.v_thumb.get())
+        lm = tk.Menu(om, tearoff=0)
+        for px, name in self.LIST_SIZES:
+            lm.add_radiobutton(label=name, value=str(px), variable=self.v_thumb_menu, command=self._thumb_from_menu)
+        om.add_cascade(label="Thumbnail size in the list", menu=lm)
+        self.v_qb_size = tk.StringVar(value=str(getattr(self, "_qb_size", quickbrowse.TW)))
+        qm = tk.Menu(om, tearoff=0)
+        for px in quickbrowse.SIZES:
+            qm.add_radiobutton(label=f"{px} px", value=str(px), variable=self.v_qb_size, command=self._qb_size_from_menu)
+        om.add_cascade(label="Thumbnail size in the preview browser", menu=qm)
+        mb.add_cascade(label="Options", menu=om)
+        self.root.configure(menu=mb)
+
+    def _thumb_from_menu(self):
+        self.v_thumb.set(self.v_thumb_menu.get())
+        self._save_settings()
+        self.apply_thumb_size()
+
+    def _qb_size_from_menu(self):
+        self._qb_size = int(self.v_qb_size.get())
+        self._save_settings()
+        if getattr(self, "_qb", None) is not None and self._qb.winfo_exists():
+            self._qb_browser.set_size(self._qb_size)
+
     # ------------------------------------------------------------------ layout
     def _build(self):
-        r = self.root
+        self.host = ScrollHost(self.root)        # scroll bars when the window is made smaller than the content
+        self.host.pack(fill="both", expand=True)
+        r = self.host.inner
         st = ttk.Style()
         st.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(14, 6))
         st.configure("Hint.TLabel", foreground="#777777")
@@ -1436,7 +1632,7 @@ class App:
         ent.bind("<Return>", lambda e: self.scan_existing())
         ent.bind("<FocusOut>", lambda e: self.scan_existing())
         ttk.Button(top, text="Change…", command=self.pick_out).pack(side="left")
-        ttk.Button(top, text="⚙  Defaults", command=lambda: DefaultsDialog(self)).pack(side="left", padx=(10, 0))
+        self._build_menu()
 
         bar = self._bar = ttk.Frame(r, padding=(10, 2, 10, 8))
         bar.pack(fill="x", side="bottom")
@@ -1455,11 +1651,12 @@ class App:
         # ---- left: the list (also the drop area)
         left = ttk.Frame(self.main)
         left.grid(row=0, column=0, sticky="nsew")
-        self.bar = ColumnBar(left, COLS, self.sort_by, self._reorder_later, self.sc)
+        self.bar = ColumnBar(left, COLS, self.sort_by, self._reorder_later, self.sc, on_resize=self._col_resized)
         self.bar.pack(side="top", fill="x")
         tl = ttk.Frame(left)
         tl.pack(side="top", fill="both", expand=True)
-        self.tree = ttk.Treeview(tl, columns=[c[0] for c in COLS[1:]], selectmode="extended", show="tree")   # headings = ColumnBar
+        self.tree = ttk.Treeview(tl, columns=[c[0] for c in COLS[1:]], selectmode="extended", show="tree",   # headings = ColumnBar
+                                 height=3)                                  # asks for little room: the list shrinks first
         zoom = max(1.0, self.sc / 1.25)
         for col, _text, width, anchor in COLS:
             self.tree.column(col, width=int(width * zoom), anchor=anchor, stretch=col in ("#0", "title", "group"))
@@ -1495,6 +1692,9 @@ class App:
         self.l_note.pack(anchor="nw", pady=(2, 0))
         self.body = ttk.Frame(right)
         self.body.pack(fill="x")
+        self._right = right
+        self.root.after(300, self._watch_layout)
+        self.root.bind_all("<MouseWheel>", self._wheel_page, add="+")
 
         tf = ttk.LabelFrame(self.body, text="Title and date", padding=8)
         tf.pack(fill="x", pady=(0, 8))
@@ -1613,7 +1813,42 @@ class App:
         h = min(sh - 140, max(int(780 * self.sc / 1.25), need))
         w = min(sw - 40, int(1570 * max(1.0, self.sc / 1.25)))
         r.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 3)}")
-        r.minsize(min(w, 1100), min(h, sh - 140, need - int(30 * self.sc)))
+        r.minsize(320, 240)                  # smaller than the content: scroll bars (ScrollHost)
+
+    def _col_zoom(self):
+        return max(1.0, self.sc / 1.25)
+
+    def apply_col_widths(self):
+        """Column widths the user dragged before (they stay fixed; the other wide columns take up the rest)."""
+        for col, w in self.colw.items():
+            self.tree.column(col, width=max(30, int(w * self._col_zoom())), stretch=False)
+        self.bar.relayout()
+
+    def _col_resized(self, col, width):
+        self.colw[col] = round(width / self._col_zoom())
+        self._save_settings()
+
+    def _watch_layout(self):
+        """The inspector has a fixed width, so it does not tell its height by itself: give it the height of what it shows
+        now (it changes with the selection), so that the window gets a scroll bar when it does not fit."""
+        try:
+            h = self.l_title.winfo_reqheight() + self._nf.winfo_reqheight() + self.body.winfo_reqheight() + 8
+            if int(str(self._right.cget("height"))) != h:
+                self._right.configure(height=h)
+                self.host._later()
+        except tk.TclError:
+            return
+        self.root.after(300, self._watch_layout)
+
+    def _wheel_page(self, e):
+        """mouse wheel over the inspector (not over a list in it): scrolls the window when it is too small for it"""
+        w = e.widget
+        if not isinstance(w, tk.Misc) or isinstance(w, (ttk.Treeview, tk.Text, tk.Listbox)) or not self.host.vsb.winfo_ismapped():
+            return
+        while w is not None and w is not self._right:
+            w = w.master
+        if w is self._right:
+            self.host.canvas.yview_scroll(int(-e.delta / 40), "units")
 
     def _tree_fit(self, _e=None):
         """No stale horizontal scroll offset when all columns fit (the window was smaller at first)."""
@@ -1687,9 +1922,14 @@ class App:
             self.v_ev.set(s.get("ev", "0")); self.v_width.set(s.get("width", "8192"))
             self.v_ref.set(bool(s.get("reference", False)))
             self.v_cube.set(bool(s.get("cube", True)))
+            self.v_merge_add.set(bool(s.get("merge_add", True)))
+            self.colw = {k: int(v) for k, v in (s.get("colw") or {}).items() if k in {c[0] for c in COLS}}
             self.v_nadir.set(s.get("nadir", "") or "")
             self.v_workers.set(str(s.get("workers", self.v_workers.get())))
             self.v_thumb.set(str(s.get("thumb", self.v_thumb.get())))
+            self._qb_size = int(s.get("browse_thumb", 240))
+            if hasattr(self, "v_thumb_menu"):
+                self.v_thumb_menu.set(self.v_thumb.get()); self.v_qb_size.set(str(self._qb_size))
             t = s.get("template") or ""
             self.v_template.set(os.path.normpath(t if os.path.isabs(t) or not t else os.path.join(APP_DIR, t)) if t else "")
             self.v_nadir_level.set(str(s.get("nadir_level", "1.0")))
@@ -1699,6 +1939,7 @@ class App:
             self.v_out.set(os.path.normpath(out if os.path.isabs(out) else os.path.join(APP_DIR, out)))     # relative = next to the exe
         except Exception:
             pass
+        self.apply_col_widths()
         self.apply_thumb_size()
         self.scan_existing()
 
@@ -1709,7 +1950,8 @@ class App:
                                nadir=self.v_nadir.get().strip(), nadir_level=self.v_nadir_level.get().strip(),
                                nadir_size=self.v_nadir_size.get().strip(), nadir_rotation=self.v_nadir_rot.get().strip(),
                                workers=self.v_workers.get().strip(), template=self._template_for_settings(),
-                               thumb=self.v_thumb.get().strip(),
+                               thumb=self.v_thumb.get().strip(), browse_thumb=getattr(self, "_qb_size", 240),
+                               merge_add=self.v_merge_add.get(), colw=self.colw,
                                out=self._out_for_settings()), f, indent=2)
         except Exception:
             pass                           # read-only location: simply do not remember
@@ -1931,8 +2173,9 @@ class App:
             self.add_files(paths)
             self.say(f"{len(paths)} picture(s) added from the quick preview")
 
-        b = quickbrowse.ThumbBrowser(w, on_open=take, exts=EXTS, start_dir=start, packages=False,
-                                     open_text="Add selected to the list")
+        b = self._qb_browser = quickbrowse.ThumbBrowser(w, on_open=take, exts=EXTS, start_dir=start, packages=False,
+                                                        open_text="Add selected to the list",
+                                                        size=getattr(self, "_qb_size", quickbrowse.TW))
         b.pack(fill="both", expand=True, padx=10, pady=10)
         ttk.Label(w, text="Click = select (Ctrl / Shift for several) · double-click = add one · folders: double-click to open",
                   style="Hint.TLabel").pack(anchor="w", padx=10, pady=(0, 8))
@@ -1948,6 +2191,70 @@ class App:
         self.empty.config(fg="#888888")
         self.add_files(list(self.root.tk.splitlist(event.data)))
 
+    def _defaults(self):
+        """The conversion defaults (Options menu) as a dict, or None after telling the user what is wrong."""
+        try:
+            ev = parse_ev(self.v_ev.get())
+            width = 10 ** 9 if self.v_width.get().strip().lower() == "original" else int(self.v_width.get())
+            if width < 256:
+                raise ValueError("max width is too small")
+        except ValueError as e:
+            messagebox.showerror("Defaults", f"Please check the defaults (Options → Defaults for new images): {e}")
+            return None
+        nadir = self.v_nadir.get().strip() or None
+        try:
+            nadir_size, nadir_rot, nadir_level = parse_nadir(self.v_nadir_size.get(), self.v_nadir_rot.get(), self.v_nadir_level.get())
+            if nadir and not os.path.isfile(nadir):
+                raise ValueError(f"the nadir patch file does not exist: {nadir}")
+        except ValueError as e:
+            messagebox.showerror("Defaults", f"Please check the nadir patch (Options → Defaults for new images): {e}")
+            return None
+        return dict(ev=ev, width=width, ref=self.v_ref.get(), nadir=nadir, nadir_level=nadir_level,
+                    nadir_size=nadir_size, nadir_rotation=nadir_rot)
+
+    def _row_of_pkg(self, pkg):
+        """The list row of a package folder (a new 'existing' row if it is not listed)."""
+        for iid, j in self.jobs.items():
+            if j.get("pkg") and os.path.normcase(os.path.abspath(j["pkg"])) == os.path.normcase(os.path.abspath(pkg)):
+                return iid
+        m = read_meta(pkg)
+        return self._add_row(os.path.basename(pkg), type_label(m), "existing",
+                             dict(src=None, pkg=pkg, out=os.path.dirname(pkg), state="existing", details=describe(pkg)))
+
+    def replace_picture(self, iid, src):
+        """Convert `src` as the new picture of the package in row `iid` (its title, start view, groups … stay)."""
+        job = self.jobs.get(iid)
+        d = self._defaults()
+        if not job or not job.get("pkg") or d is None:
+            return
+        if job.get("state") in ("queued", "working"):
+            messagebox.showinfo("Replace picture", "This picture is being converted right now - please wait.")
+            return
+        job.update(src=src, replace=job["pkg"], width=d["width"], ref=d["ref"], frame=None, nadir=d["nadir"],
+                   nadir_level=d["nadir_level"], nadir_size=d["nadir_size"], nadir_rotation=d["nadir_rotation"])
+        self.say(f"{os.path.basename(job['pkg'])}: new picture from {os.path.basename(src)}")
+        self._enqueue(iid)
+
+    def replace_dialog(self):
+        """More ▸ Replace picture…: one HDR / EXR, or the exposures of a bracket series (merged first)."""
+        sel = self._selected_all()
+        if len(sel) != 1 or not sel[0][1].get("pkg"):
+            return
+        iid, job = sel[0]
+        ps = filedialog.askopenfilenames(title=f"New picture for {os.path.basename(job['pkg'])} - one HDR, or the exposures of a bracket series",
+                                         filetypes=[("HDR or exposures", "*.hdr *.pic *.exr *.jpg *.jpeg *.tif *.tiff *.png"),
+                                                    ("All files", "*.*")])
+        if not ps:
+            return
+        ps = [os.path.abspath(p) for p in ps]
+        hdr = [p for p in ps if not p.lower().endswith(BRACKET_EXTS)]
+        if len(ps) == 1:
+            self.replace_picture(iid, ps[0])
+        elif hdr:
+            messagebox.showinfo("Replace picture", "Please choose either one HDR / EXR file or the exposures of one bracket series.")
+        else:
+            MergeDialog(self, ps, replace_iid=iid)
+
     def add_files(self, paths):
         try:
             ev = parse_ev(self.v_ev.get())
@@ -1955,7 +2262,7 @@ class App:
             if width < 256:
                 raise ValueError("max width is too small")
         except ValueError as e:
-            messagebox.showerror("Defaults", f"Please check the defaults (⚙): {e}")
+            messagebox.showerror("Defaults", f"Please check the defaults (Options → Defaults for new images): {e}")
             return
         out = self.v_out.get().strip()
         if not out:
@@ -1967,11 +2274,27 @@ class App:
             if nadir and not os.path.isfile(nadir):
                 raise ValueError(f"the nadir patch file does not exist: {nadir}")
         except ValueError as e:
-            messagebox.showerror("Defaults", f"Please check the nadir patch (⚙): {e}")
+            messagebox.showerror("Defaults", f"Please check the nadir patch (Options → Defaults for new images): {e}")
             return
         files, ignored = expand_inputs(paths)
         for p in ignored:
             self.say(f"ignored (not a picture): {p}")
+        # a picture that already has a package (same name): give that package the new picture instead of a copy
+        dups = [(p, os.path.join(out, convert.safe_name(os.path.splitext(os.path.basename(p))[0]))) for p in files]
+        dups = [(p, d) for p, d in dups if os.path.isfile(os.path.join(d, "pano.json"))]
+        if dups:
+            names = ", ".join(os.path.basename(d) for _p, d in dups[:6]) + (" …" if len(dups) > 6 else "")
+            ans = messagebox.askyesnocancel(
+                "Already in the list",
+                f"{len(dups)} picture(s) already have a package: {names}\n\n"
+                "Yes = replace their pictures (title, start view, groups … stay)\n"
+                "No = add them as new packages (name_2 …)\n"
+                "Cancel = leave them out")
+            if ans is None or ans:
+                files = [p for p in files if p not in {q for q, _d in dups}]
+            if ans:
+                for p, d in dups:
+                    self.replace_picture(self._row_of_pkg(d), p)
         self._save_settings()
         undecided = []
         for p in files:
@@ -2329,6 +2652,8 @@ class App:
                       state="normal" if pk else "disabled")
         can_frame = len(sel) == 1 and bool(sel[0][1].get("src")) and not busy and self.v_proj.get() == "spherical"
         m.add_command(label="Edit 2:1 frame…", command=self.edit_frame, state="normal" if can_frame else "disabled")
+        m.add_command(label="Replace picture… (HDR or brackets)", command=self.replace_dialog,
+                      state="normal" if len(sel) == 1 and pk and not busy else "disabled")
         m.add_command(label=f"Delete {len(pk)} pictures…" if len(pk) > 1 else "Delete…", command=self.delete_selected,
                       state="normal" if pk and not busy else "disabled")
         m.add_command(label="Add nadir patch…", command=self.add_nadir, state="normal" if pk and not busy else "disabled")
@@ -2532,13 +2857,16 @@ class App:
             self.events.put(("status", iid, "working…", ""))
             t0 = time.time()
             try:
-                pkg = convert.convert(job["src"], job["out"], max_width=job["width"], reference=job["ref"],
-                                      view_ev=job["ev"], frame=job.get("frame"), projection=job.get("proj", "spherical"),
-                                      hfov=job.get("hfov"), vfov=job.get("vfov"),
-                                      nadir=job.get("nadir"), nadir_level=job.get("nadir_level", 1.0),
-                                      nadir_size=job.get("nadir_size", 40.0), nadir_rotation=job.get("nadir_rotation", 0.0),
-                                      layout=job.get("layout", "cube"),
-                                      log=lambda m, i=iid: self.events.put(("log", i, m, "")))
+                log = lambda m, i=iid: self.events.put(("log", i, m, ""))  # noqa: E731
+                common = dict(max_width=job["width"], reference=job["ref"], nadir=job.get("nadir"),
+                              nadir_level=job.get("nadir_level", 1.0), nadir_size=job.get("nadir_size", 40.0),
+                              nadir_rotation=job.get("nadir_rotation", 0.0), log=log)
+                if job.get("replace"):                     # a new picture for an existing package (type, layout, settings stay)
+                    pkg = convert.replace_picture(job.pop("replace"), job["src"], **common)
+                else:
+                    pkg = convert.convert(job["src"], job["out"], view_ev=job["ev"], frame=job.get("frame"),
+                                          projection=job.get("proj", "spherical"), hfov=job.get("hfov"), vfov=job.get("vfov"),
+                                          layout=job.get("layout", "cube"), **common)
                 job["pkg"] = pkg
                 details = describe(pkg, time.time() - t0)
                 try:
@@ -2579,6 +2907,7 @@ class App:
                     if a in ("done", "FAILED"):
                         if a == "done":
                             self._refresh_row(iid)
+                            self._queue_thumb(iid)                 # a replaced picture: new little picture
                         else:
                             self.v_showlog.set(True)
                             self._toggle_log()
@@ -2648,6 +2977,24 @@ def selftest(files):
             check(post(dict(yaw=1, pitch=0, fov=70, viewExposure=0), "wrong") == 403, "wrong token refused (403)")
             check(post(dict(yaw=1, pitch=0, fov=500, viewExposure=0)) == 400, "out-of-range fov refused (400)")
             check(post(dict(yaw="x")) == 400, "garbage refused (400)")
+            check(post(dict(yaw=10, pitch=20, fov=150, persp="panini", strength=0.75, shift=0.8, viewExposure=0.5)) == 200,
+                  "start view with Panini + shift accepted (fov up to 170)")
+            mm = read_meta(pkg)
+            check(mm.get("view") == dict(yaw=10.0, pitch=20.0, fov=150.0, persp="panini", strength=0.75, shift=0.8),
+                  f"pano.json now has view {mm.get('view')}")
+            check(post(dict(yaw=1, pitch=0, fov=150, viewExposure=0)) == 400, "fov 150 without Panini / Piranesi refused (400)")
+            check(post(dict(yaw=33.3, pitch=-5, fov=70, viewExposure=1.25)) == 200, "plain start view saved again")
+            # a new picture for the package: title / start view / groups stay, the picture files are new
+            apply_meta(pkg, title="Replace test", groups=["G1"])
+            before = os.path.getmtime(os.path.join(pkg, "base.webp"))
+            time.sleep(0.05)
+            convert.replace_picture(pkg, f, max_width=1024, log=lambda m: lines.append(m))
+            mr = read_meta(pkg)
+            check(mr.get("title") == "Replace test" and mr.get("groups") == ["G1"] and mr.get("viewExposure") == 1.25
+                  and mr.get("view", {}).get("yaw") == 33.3 and mr["width"] <= 1024
+                  and os.path.getmtime(os.path.join(pkg, "base.webp")) > before
+                  and not os.path.exists(os.path.join(os.path.dirname(pkg), ".replacing")),
+                  f"replace picture: new picture ({mr['width']} px), title / groups / start view kept, no temp folder left")
             vp = make_view_html(pkg)
             v = open(vp, encoding="utf-8").read()
             check("window.__PANO__" in v and "data:image/webp;base64," in v and v.count("<script type=\"module\">") == 1,
@@ -2745,6 +3092,8 @@ def selftest(files):
         apply_meta(flat_pkg, title="  ", date="")
         mm = read_meta(flat_pkg)
         check(mm["title"] == os.path.basename(flat_pkg) and "date" not in mm, "empty title = folder name, empty date removes it")
+        check(merge.series_name([os.path.join("x", "DSC_8578 Panorama_b_1.tif"), os.path.join("x", "DSC_8578 Panorama_b_2.tif")])
+              == "DSC_8578 Panorama_b", "single merge is named after the series (DSC_8578 Panorama_b_merged.hdr), not the folder")
         check(expand_title("Zementwerk (ID: {nr}) {name}", "DSC_4093_Panorama_b_merged") == "Zementwerk (ID: 4093) DSC_4093_Panorama_b_merged"
               and expand_title("x{nr}", "tunnel") == "x", "title placeholders {nr} / {name}")
         check(sorted(["DSC_10", "DSC_9", "dsc_100", "DSC_2"], key=lambda t: sort_key("#0", t)) == ["DSC_2", "DSC_9", "DSC_10", "dsc_100"]

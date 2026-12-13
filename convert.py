@@ -290,6 +290,47 @@ def base_preview(pkg, max_width=4096):
     return Image.fromarray(cubemap.cube_to_equi(np.asarray(im), c["face"], w, w // 2, c.get("pad", cubemap.PAD)))
 
 
+def _is_full_sphere(m):
+    return bool(m.get("cube")) or m.get("projection") in ("angular", "mirror") or (
+        m.get("projection", "spherical") == "spherical" and float(m.get("hfov", 360)) >= 359.9 and float(m.get("vfov", 180)) >= 179.9)
+
+
+def start_view(equi, view, out_w, out_h=None, max_hfov=140.0):
+    """The package's start view (yaw / pitch / vertical fov in degrees, as pano.json "view") cut out of a full 2:1
+    equirectangular array (H, W, C; uint8 or float) as a flat rectilinear picture out_w x out_h (default 2:1), bilinear.
+    The horizontal angle is what a 16:9 browser window shows at that fov (capped at max_hfov), so a wider thumbnail
+    only loses a little at the top and bottom.  Same camera conventions as viewer.html."""
+    out_h = out_h or max(1, out_w // 2)
+    view = view or {}
+    yaw, pitch = np.radians(float(view.get("yaw", 0) or 0)), np.radians(float(view.get("pitch", 0) or 0))
+    fov = np.radians(min(float(view.get("fov", 90) or 90), 150.0))
+    th = min(np.tan(fov / 2) * 16 / 9, np.tan(np.radians(max_hfov) / 2))      # tan of half the horizontal angle
+    x = ((np.arange(out_w, dtype=np.float32) + 0.5) / out_w * 2 - 1) * th
+    y = (1 - (np.arange(out_h, dtype=np.float32) + 0.5) / out_h * 2) * th * out_h / out_w
+    x, y = np.meshgrid(x, y)
+    z = -np.ones_like(x)
+    cp, sp, cy, sy = np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
+    y, z = y * cp - z * sp, y * sp + z * cp
+    x, z = x * cy - z * sy, x * sy + z * cy
+    n = np.sqrt(x * x + y * y + z * z)
+    H, W = equi.shape[:2]
+    u = (np.arctan2(x, -z) / (2 * np.pi) + 0.5) * W - 0.5
+    v = (0.5 - np.arcsin(np.clip(y / n, -1, 1)) / np.pi) * H - 0.5
+    src = cv2.copyMakeBorder(np.ascontiguousarray(equi), 0, 0, 1, 1, cv2.BORDER_WRAP)       # seamless at the 180 deg seam
+    return cv2.remap(src, (u + 1).astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def start_view_preview(pkg, out_w):
+    """PIL RGB thumbnail (out_w x out_w/2) of a package: its start view; pictures that are not a full sphere
+    (flat, partial panoramas): the whole picture as before"""
+    with open(os.path.join(pkg, "pano.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    if not _is_full_sphere(m):
+        return base_preview(pkg, max(1024, out_w * 2))
+    equi = base_preview(pkg, min(2047, max(1024, out_w * 4)))
+    return Image.fromarray(start_view(np.asarray(equi), m.get("view"), out_w))
+
+
 NADIR_BACKUP = "before-nadir"
 _PKG_FILES = ("pano.json", "base.webp", "gain.webp", "reference.hdr")
 
@@ -346,6 +387,55 @@ def add_nadir_to_package(pkg, nadir, level=1.0, size=40.0, rotation=0.0, log=pri
     log(f"  -> {pkg}  base {len(base)/1e6:.2f} MB + gain {len(gain)/1e6:.2f} MB"
         + (f"  error mean {stats['errMeanStops']:.3f} stops" if stats else "  (LDR)"))
     return m
+
+
+# kept when a package gets a new picture: what the user set, not what describes the picture
+KEEP_ON_REPLACE = ("title", "date", "groups", "viewExposure", "view", "description")
+_PICTURE_KEYS = ("nadir", "cube", "stats", "sizes", "reference", "sourceSize", "created", "source")
+
+
+def replace_picture(pkg, src, log=print, **kw):
+    """Give an existing package a new picture (e.g. a better merge): `src` is converted like a new file (same picture
+    type and layout as before unless given in kw), then its files take the place of the old ones. Title, date, groups,
+    start exposure / view, description and any other settings of the package stay; the backup from before a nadir
+    patch is dropped (it belongs to the old picture). Returns the package folder."""
+    import shutil
+    pkg = os.path.abspath(pkg)
+    with open(os.path.join(pkg, "pano.json"), encoding="utf-8") as f:
+        old = json.load(f)
+    kw.setdefault("projection", old.get("projection", "spherical"))
+    if kw["projection"] == old.get("projection", "spherical"):
+        kw.setdefault("hfov", old.get("hfov"))
+        kw.setdefault("vfov", old.get("vfov"))
+    kw.setdefault("layout", "cube" if old.get("cube") else "equirect")
+    tmp_root = os.path.join(os.path.dirname(pkg), ".replacing")
+    os.makedirs(tmp_root, exist_ok=True)
+    new_dir = convert(src, tmp_root, name=os.path.basename(pkg), log=log, **kw)
+    try:
+        with open(os.path.join(new_dir, "pano.json"), encoding="utf-8") as f:
+            new = json.load(f)
+        for k, v in old.items():
+            if k in KEEP_ON_REPLACE or (k not in new and k not in _PICTURE_KEYS):
+                new[k] = v
+        for n in os.listdir(pkg):                      # the old picture goes (pano.json is written new below)
+            p = os.path.join(pkg, n)
+            if n == NADIR_BACKUP and os.path.isdir(p):
+                shutil.rmtree(p)
+            elif n in _PKG_FILES or n == "view.html":
+                os.remove(p)
+        for n in os.listdir(new_dir):
+            if n != "pano.json":
+                shutil.move(os.path.join(new_dir, n), os.path.join(pkg, n))
+        with open(os.path.join(pkg, "pano.json"), "w", encoding="utf-8") as f:
+            json.dump(new, f, indent=2, ensure_ascii=False)
+        log(f"{os.path.basename(pkg)}: new picture from {os.path.basename(src)} (title, start view, groups … kept)")
+    finally:
+        shutil.rmtree(new_dir, ignore_errors=True)
+        try:
+            os.rmdir(tmp_root)
+        except OSError:
+            pass
+    return pkg
 
 
 def restore_nadir_backup(pkg):

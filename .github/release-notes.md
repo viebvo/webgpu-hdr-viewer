@@ -1,19 +1,24 @@
 **What the programs do**
 - **HDR Pano Converter**: drop `.hdr` / `.exr` panoramas (or ordinary pictures) into the window and get small web packages
   for the WebGPU HDR viewer - real HDR on HDR screens, a good picture on all others. It also **merges exposure brackets
-  into HDR by drag & drop**, with micro-alignment (*Merge brackets…*); still rough around the edges: completely white and
-  completely black areas sometimes get the wrong brightness.
+  into HDR by drag & drop**, with micro-alignment (*Merge brackets…*).
+- **HDRPano-View** (Windows): look at `.hdr` / `.exr` / `.tif` pictures and packages without converting, with a
+  thumbnail browser.
 - **WebGPU HDR viewer** (`viewer.html`): shows panoramas, partial panoramas and flat pictures in true HDR in the browser.
 
-**New in v1.1.0**
-- Full 360° panoramas are stored as a **cube map**: about 20 % smaller, sharper at zenith and nadir, works on phones.
-- **HDRPano-View** (Windows): look at pictures without converting - quick preview with thumbnails, File → Open, drag & drop
-  onto the window or the program icon; `.exr` / `.tif` are prepared on the fly.
-- **Light probes**: angular maps and mirror-ball photos can be converted and looked around in; the viewer's projection
-  button (or `P`) switches by hand.
-- Viewer: right-drag pans, plain `.jpg` / `.png` / `.webp` (LDR) pictures and packages, large `.hdr` files dropped into the
-  page, clearer messages.
-- Converter: *Browse with preview…* to pick pictures by thumbnail.
+**New in v1.2.0**
+- Viewer: **Dynamic range** slider for screens without HDR - move it left until faint clouds show in a bright sky. It is
+  remembered in the browser (nothing is sent anywhere).
+- HDRPano-View: **list view** with sortable columns and a **filter** (e.g. `*_hdr.hdr`), and **View linked**: select two
+  pictures and look at them side by side, turning together.
+- Thumbnails jump to the pictures you are looking at - no waiting while a big folder is worked through from the top.
+  Packages show their start view instead of the flat panorama.
+- Merging brackets: exposure steps are now read from the **EXIF data** (PTGui keeps it in its exported layers), which fixes
+  the too-strong contrast of earlier versions; default mode is *blend*. The result is our own flavour - a little more
+  sparkle in bright light than PTGui - compare it with your brackets, not with other programs.
+- Settings are in an **Options** menu in both programs, with a thumbnail size; the converter window can be made small
+  (scroll bars appear when needed); own icons for both programs.
+- Built with Pillow 13 (fixes a long list of security issues in image file parsing).
 
 Concept: Bernhard Vogl · Technical implementation: Claude (Anthropic)
 

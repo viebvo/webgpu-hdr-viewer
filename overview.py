@@ -110,17 +110,18 @@ def load_groups_file(panos_dir):
 
 
 def make_thumb(pkg_dir, dest, width):
-    """Thumbnail `dest` (JPEG, `width` px wide) of the package's base.webp; reused while it is newer than base.webp. -> (w, h)"""
+    """Thumbnail `dest` (JPEG, `width` px wide) of the package's start view (360 deg) or whole picture; reused while it is
+    newer than base.webp and pano.json (the start view lives there). -> (w, h)"""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None                # our own, trusted pictures (an 11000 x 5500 panorama is over PIL's warning limit)
     src = os.path.join(pkg_dir, "base.webp")
-    if os.path.isfile(dest) and os.path.getmtime(dest) >= os.path.getmtime(src):
+    if os.path.isfile(dest) and os.path.getmtime(dest) >= max(os.path.getmtime(src), os.path.getmtime(os.path.join(pkg_dir, "pano.json"))):
         with Image.open(dest) as t:
             if t.width == width:
                 return t.size
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     import convert
-    im = convert.base_preview(pkg_dir)            # cube map packages: unfolded to the usual 2:1 picture
+    im = convert.start_view_preview(pkg_dir, width * 2)     # 360 deg packages: the start view; others: the whole picture
     im = im.resize((width, max(1, round(width * im.height / im.width))), Image.LANCZOS)
     im.save(dest, quality=84, optimize=True)
     return im.size
@@ -152,12 +153,18 @@ def make_thumb_hdr(pkg_dir, dest, width, white_nits=203.0):
     import convert
     Image.MAX_IMAGE_PIXELS = None
     src = os.path.join(pkg_dir, "base.webp")
-    if os.path.isfile(dest) and os.path.getmtime(dest) >= os.path.getmtime(src):
+    if os.path.isfile(dest) and os.path.getmtime(dest) >= max(os.path.getmtime(src), os.path.getmtime(os.path.join(pkg_dir, "pano.json"))):
         return True
     img, m = convert.decode_package(pkg_dir)
     if m.get("projection") in ("angular", "mirror"):     # light probe: unrolled to the usual 2:1 picture
         import cubemap
         img = cubemap.probe_to_equi(img, m["projection"], min(4 * width, 2 * img.shape[1]))
+    if convert._is_full_sphere(m):                       # 360 deg: the start view, like the JPEG thumbnail
+        if img.shape[1] > 8 * width:
+            f = 8 * width / img.shape[1]
+            img = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(img[..., c]), "F").resize(
+                (8 * width, max(1, round(img.shape[0] * f))), Image.BOX), np.float32) for c in range(3)], axis=-1)
+        img = convert.start_view(img, m.get("view"), 2 * width)
     ev = m["viewExposure"] if isinstance(m.get("viewExposure"), (int, float)) else m["exposure"]
     h = max(1, round(img.shape[0] * width / img.shape[1]))
     img = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(img[..., c]), "F").resize((width, h), Image.BOX), np.float32)

@@ -1,22 +1,24 @@
 """Merge a bracketed series of equirectangular panoramas (already stitched, one image per exposure) into one HDR.
 
 Usage:  .venv/Scripts/python merge.py a.jpg b.jpg c.jpg ... --out merged.hdr
-            [--mode single|blend] [--align flow|none] [--curve rb|srgb] [--step EV] [--ev e1,e2,...] [--clip-margin 1.25] [--highlight-desat 1] [--wb none|auto|r,g,b]
+            [--mode single|blend] [--align flow|none] [--curve rb|srgb] [--step EV] [--ev e1,e2,...] [--fill-clipped] [--clip-margin 1.25] [--highlight-desat 1] [--wb none|auto|r,g,b]
 
 Steps
   1. load (8 / 16 bit JPG, PNG, TIFF; 2..20 images, any file names), sort by brightness
   2. linearise: green is taken as sRGB; the red and blue curves are estimated from the series relative to green
      (--curve rb, default; removes the colour shifts that JPEG curves cause between exposures, e.g. a yellow
      glow around the sun). --curve srgb = plain sRGB for all channels
-  3. exposure steps: typed with --ev, otherwise estimated from the pixels (stitchers usually drop EXIF)
+  3. exposure steps: typed with --ev or --step, else from the EXIF exposure data (time, f-number, ISO; PTGui keeps them
+     in its exported layers), else estimated from the pixels. Known steps also fix the camera curve's steepness: pixel
+     estimates alone cannot tell a flatter curve from bigger steps (they come out ~1.5x too large -> too much contrast)
   4. optional local alignment (optical flow, neighbour to neighbour from the middle exposure outwards;
      the flow is only kept where it really reduces the difference, so moving things are left alone)
   5. merge
-       blend   weighted average of all exposures (classic; double contours where things moved)
-       single  per region ONE exposure (the best exposed one, soft transitions): no averaging of
-               misaligned / moving content, so no double contours / ghosts
-  6. burnt-out regions (clipped even in the darkest exposure) become a neutral white that is at least as
-     bright as the brightest valid pixel (and the glare around the region) times --clip-margin;
+       blend   weighted average of all exposures (default, like PTGui; double contours only where things moved)
+       single  per region ONE exposure (the best exposed one, soft transitions): no ghosts, but visible seams
+  6. optional (--fill-clipped): regions clipped even in the darkest exposure become a neutral white plateau at least as
+     bright as the brightest valid pixel times --clip-margin. Off by default: it made pane edges and glints visible;
+     without it such regions keep the darkest exposure's value (as PTGui does)
   6b. optional white balance (--wb auto = neutral walls / ceilings, --wb 1.2,1,0.8 = manual gains)
   7. the colour of very bright light (glare, glints) fades to white (--highlight-desat), because JPEG cameras tint it
 Output: Radiance .hdr that the converter takes directly.
@@ -79,6 +81,15 @@ class Lin:
             if self.lut is None:
                 return SRGB8[img]
             return cv2.LUT(img, self.lut.reshape(256, 1, 3))
+        if self.lut is not None:                         # 16 bit: interpolate the 256-step curve
+            x = img.astype(np.float32) * np.float32(255 / 65535)
+            i = np.minimum(x.astype(np.int32), 254)
+            f = x - i
+            out = np.empty(img.shape, np.float32)
+            for c in range(3):
+                l = self.lut[:, c]
+                out[..., c] = l[i[..., c]] * (1 - f[..., c]) + l[i[..., c] + 1] * f[..., c]
+            return out
         out = C.srgb_dec(encoded(img))
         return out ** np.float32(self.power) if self.power != 1.0 else out
 
@@ -105,6 +116,70 @@ def estimate_ev(imgs, lin):
         ev.append(ev[-1] + float(np.median(r)))
         spreads.append(float(np.std(r)))
     return ev, spreads
+
+
+def exif_ev(path):
+    """log2 of the light an exposure collected (exposure time x ISO / f-number^2) from its EXIF data, or None."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            ex = im.getexif().get_ifd(0x8769)
+        t, n, iso = ex.get(0x829A), ex.get(0x829D), ex.get(0x8827) or ex.get(0x8833)
+        if isinstance(iso, (tuple, list)):
+            iso = iso[0] if iso else None
+        t, n = float(t), float(n or 0)
+        if not t > 0:
+            return None
+        return float(np.log2(t * float(iso or 100) / (n * n if n > 0 else 1.0)))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def solve_curve(imgs, ev, lam=10.0):
+    """Camera curve from a series with KNOWN exposures, measured on green: neighbouring exposures are paired by rank
+    (quantile matching over all pixels that are neither black nor clipped in both: robust against small misalignments
+    and noise) - the bottom of the curve comes from the darker, the top from the brighter pictures.
+    Each pair gives  g(code in brighter) = g(code in darker) + ln 2 * step;  g = ln(light) is solved by least squares,
+    slightly smoothed, rising, anchored to sRGB at code 128.  -> float32 LUT (256, 3) (same curve on all channels; the
+    caller keeps red / blue relative to green) or None if the series gives too little."""
+    q = [((i >> 8) if i.dtype == np.uint16 else i)[::2, ::2, 1].astype(np.float32).ravel() for i in imgs]
+    rows, rhs, wts = [], [], []
+
+    def interp_row(z):                                         # g at a fractional code, as a row over the 256 unknowns
+        r = np.zeros(256)
+        i = int(min(max(np.floor(z), 0), 254))
+        f = z - i
+        r[i] += 1 - f
+        r[i + 1] += f
+        return r
+    for k in range(len(q) - 1):
+        a, b = q[k], q[k + 1]                                  # a darker, b brighter (sorted)
+        step = (ev[k + 1] - ev[k]) * np.log(2)
+        ok = (a > 2) & (a < 253) & (b > 2) & (b < 253)         # both neither black nor clipped
+        if ok.sum() < 20000:
+            continue
+        qs = np.linspace(0.2, 99.8, 300)                       # pair the two pictures by rank (quantile matching):
+        za = np.percentile(a[ok] + np.random.default_rng(k).random(ok.sum()) - 0.5, qs)   # no pull toward the middle,
+        zb = np.percentile(b[ok] + np.random.default_rng(k + 99).random(ok.sum()) - 0.5, qs)   # unlike a median per code
+        for x, y in zip(za, zb):
+            rows.append(interp_row(y) - interp_row(x)); rhs.append(step); wts.append(1.0)
+    if len(rows) < 40:
+        return None
+    A, y, w = np.array(rows), np.array(rhs), np.array(wts)
+    w = w / w.mean()
+    A, y = A * w[:, None], y * w
+    S = np.zeros((254, 256))
+    for t in range(1, 255):
+        S[t - 1, t - 1:t + 2] = (1, -2, 1)
+    anchor = np.zeros((1, 256)); anchor[0, 128] = 1
+    M = np.vstack([A, lam * 10 * S, 100 * anchor])
+    Y = np.concatenate([y, np.zeros(254), [100 * np.log(float(SRGB8[128]))]])
+    g = np.linalg.lstsq(M, Y, rcond=None)[0]
+    g[128:] = np.maximum.accumulate(g[128:])
+    g[:129] = np.minimum.accumulate(g[:129][::-1])[::-1]
+    lut = np.repeat(np.exp(g)[:, None], 3, axis=1).astype(np.float32)
+    lut[0] = 0
+    return lut
 
 
 def calibrate_rb(imgs, smooth=8.0, step=6, log=print):
@@ -263,9 +338,14 @@ def merge(imgs, ev, lin, mode="single", sigma=None, power=8.0):
         den += w
     hdr = num / np.maximum(den, 1e-30)[..., None]
     anyvalid = np.logical_or.reduce(valids)
-    dark = int(np.argmin(ev))                  # nothing usable anywhere: darkest exposure (a lower bound)
+    # nothing usable anywhere: too bright everywhere -> darkest exposure (a lower bound); too dark everywhere -> brightest
+    # exposure (the darkest one holds only amplified noise there: coloured specks in deep shadows)
+    dark, bright = int(np.argmin(ev)), int(np.argmax(ev))
     nodata = ~anyvalid
-    hdr[nodata] = (lin(imgs[dark]) / np.float32(2.0 ** ev[dark]))[nodata]
+    ib = imgs[bright]
+    too_dark = nodata & (ib.max(axis=2) / np.float32(full_scale(ib)) < HI)
+    hdr[nodata & ~too_dark] = (lin(imgs[dark]) / np.float32(2.0 ** ev[dark]))[nodata & ~too_dark]
+    hdr[too_dark] = (lin(ib) / np.float32(2.0 ** ev[bright]))[too_dark]
     return hdr.astype(np.float32)
 
 
@@ -390,7 +470,8 @@ def fix_clipped(hdr, dark_img, margin=1.25, grow=6, min_hole=250, nodata=None):
     return out.astype(np.float32), peak, target
 
 
-def run(paths, mode="single", align="flow", ev=None, margin=1.25, curve="rb", desat=1.0, wb="none", wb_strength=1.0, step=None, log=print):
+def run(paths, mode="blend", align="flow", ev=None, margin=1.25, curve="rb", desat=1.0, wb="none", wb_strength=1.0, step=None,
+        fill=False, log=print):
     t0 = time.time()
     imgs = [read_image(p) for p in paths]
     if len({(i.shape, i.dtype) for i in imgs}) != 1:
@@ -404,8 +485,33 @@ def run(paths, mode="single", align="flow", ev=None, margin=1.25, curve="rb", de
         lut = calibrate_rb(imgs, log=log)
         if lut is not None:
             lin = Lin(lut)
+    exif, known = None, ev is not None or bool(step)
+    if ev is None and not step:
+        exif = [exif_ev(paths[i]) for i in order]
+        if any(e is None for e in exif) or max(exif) - min(exif) < 0.5:
+            exif = None
+        elif any(b <= a for a, b in zip(exif, exif[1:])):
+            log("EXIF exposure data do not match the brightness order of the pictures - ignored, steps estimated from the pixels")
+            exif = None
     if ev is None:
         ev, spreads = estimate_ev(imgs, lin)
+        if exif:                                       # steps from EXIF: fix the curve exponent so that they come out right
+            k = (exif[-1] - exif[0]) / max(ev[-1] - ev[0], 1e-6)
+            d = np.diff(exif)
+            if len(d) and d.max() - d.min() < 0.4:            # a bracketing series has equal steps: the EXIF times are
+                st = round(float(d.mean()) * 3) / 3              # rounded display values (1/350 s, 1/90 s ...); their
+                exif = [exif[0] + i * st for i in range(len(exif))]   # 0.1-0.2 EV errors bend the curve visibly
+            if 0.3 <= k <= 2.0:
+                lin = Lin(lin.lut, k)
+                log(f"exposure steps from EXIF: {[round(e - exif[ref], 2) for e in exif]} EV (estimated from the pixels: "
+                    f"{[round(e - ev[ref], 2) for e in ev]}) -> curve exponent {k:.2f}")
+                ev, known = list(exif), True
+            else:
+                log(f"EXIF exposure steps far from the pixel estimate (factor {k:.2f}) - ignored")
+        if not exif and not step:
+            log(f"no EXIF exposure data: steps estimated from the pixels {[round(e - ev[ref], 2) for e in ev]} EV. Pixels alone "
+                "cannot tell big steps from a flat camera curve (JPEG / TIFF often come out ~1.5x too large = too much "
+                "contrast) - if you know the camera's step, choose it")
         if step:                                       # steps known: fix the curve exponent so that they come out right
             est = float(np.median(np.abs(np.diff(ev))))
             k = float(step) / est
@@ -416,6 +522,13 @@ def run(paths, mode="single", align="flow", ev=None, margin=1.25, curve="rb", de
     else:
         ev = list(ev)
     ev = [e - ev[ref] for e in ev]
+    if known and curve == "rb":                        # exposures known: the whole camera curve follows from the series
+        g = solve_curve(imgs, ev)
+        if g is not None:                              # measured on green, used for all channels: the red / blue calibration
+            lin = Lin(g)                               # (made for camera JPEGs) tinted grey areas of stitcher layers
+            lut = g
+            log("camera curve measured from the series (all channels): light at code 64 / 192 / 250 = "
+                f"{lut[64, 1] / SRGB8[64]:.2f} / {lut[192, 1] / SRGB8[192]:.2f} / {lut[250, 1] / SRGB8[250]:.2f} x sRGB")
     log(f"order (dark -> bright): {names}")
     log(f"EV relative to the middle one: {[round(e, 2) for e in ev]}")
     if align == "flow":
@@ -434,7 +547,9 @@ def run(paths, mode="single", align="flow", ev=None, margin=1.25, curve="rb", de
         log(f"white balance ({wb_mode}): channel gains R {wb_gains[0]:.3f}  G {wb_gains[1]:.3f}  B {wb_gains[2]:.3f}"
             + (f" at strength {wb_strength:g}" if wb_mode == "auto" and wb_strength != 1 else ""))
     hdr = desaturate_highlights(hdr, strength=desat)
-    hdr, peak, target = fix_clipped(hdr, imgs[int(np.argmin(ev))], margin, nodata=blank)
+    peak = target = 0.0
+    if fill:                                           # optional: burnt-out areas as a neutral white plateau (made visible
+        hdr, peak, target = fix_clipped(hdr, imgs[int(np.argmin(ev))], margin, nodata=blank)   # edges in panes / glints)
     if blank is not None:
         hdr[blank] = 0
     if target:
@@ -479,6 +594,21 @@ def group_series(paths):
     return groups, skipped
 
 
+def series_name(paths):
+    """Name of one exposure series for its result: 'DSC_8578 Panorama_b_1.tif', '..._2.tif' -> 'DSC_8578 Panorama_b'
+    (PTGui style, as in batch mode). Files without a common '<name>_<number>' pattern: their common beginning, else the
+    folder name - a folder can hold more than one panorama, so the folder is only the last resort."""
+    stems = [os.path.splitext(os.path.basename(p))[0] for p in paths]
+    names = {re.sub(r"_\d+$", "", s) for s in stems}
+    if len(names) == 1 and next(iter(names)):
+        return next(iter(names))
+    common = os.path.commonprefix(stems).rstrip(" _-.")
+    if len(common) >= 3:
+        return common
+    folder = os.path.basename(os.path.dirname(os.path.abspath(paths[0])))
+    return folder or stems[0]
+
+
 def batch_output(folder, name):
     return os.path.join(folder, f"{name}_merged.hdr")
 
@@ -521,7 +651,11 @@ def main():
                          "every series becomes '<name>_merged.hdr' next to its sources")
     ap.add_argument("--replace", action="store_true", help="batch: merge again even if '<name>_merged.hdr' exists")
     ap.add_argument("--out", default="merged.hdr")
-    ap.add_argument("--mode", choices=("single", "blend"), default="single")
+    ap.add_argument("--mode", choices=("single", "blend"), default="blend",
+                    help="blend = weighted average of all exposures (default, like PTGui); single = one exposure per region "
+                         "(no double contours where things moved, but visible seams)")
+    ap.add_argument("--fill-clipped", action="store_true",
+                    help="make areas burnt out even in the darkest exposure a neutral white plateau (off by default)")
     ap.add_argument("--align", choices=("none", "flow"), default="flow")
     ap.add_argument("--curve", choices=("rb", "srgb"), default="rb")
     ap.add_argument("--step", type=float, default=None,
@@ -534,7 +668,7 @@ def main():
     ap.add_argument("--highlight-desat", type=float, default=1.0, help="0 = off .. 1 = fade the colour of very bright light to white")
     a = ap.parse_args()
     if a.batch:
-        res = run_batch(a.images, a.replace, mode=a.mode, align=a.align, margin=a.clip_margin, curve=a.curve,
+        res = run_batch(a.images, a.replace, mode=a.mode, align=a.align, margin=a.clip_margin, curve=a.curve, fill=a.fill_clipped,
                         desat=a.highlight_desat, wb=a.wb, wb_strength=a.wb_strength, step=a.step)
         print("\n".join(f"{n}: {s}" for n, _o, s in res) or "no series found")
         sys.exit(0 if all(not s.startswith("FAILED") for _n, _o, s in res) else 1)
@@ -545,7 +679,8 @@ def main():
             sys.exit("--ev needs one value per image")
         order = np.argsort([float(read_image(p)[::8, ::8].mean()) for p in a.images])
         ev = [ev[i] for i in order]
-    hdr = run(a.images, a.mode, a.align, ev, a.clip_margin, a.curve, a.highlight_desat, a.wb, a.wb_strength, a.step)
+    hdr = run(a.images, a.mode, a.align, ev, a.clip_margin, a.curve, a.highlight_desat, a.wb, a.wb_strength, a.step,
+              fill=a.fill_clipped)
     C.save_reference_hdr(hdr, a.out)
     print("written", a.out)
 

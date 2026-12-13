@@ -21,7 +21,25 @@ A single program, no Python and no server needed ([releases](https://github.com/
 * Drop .hdr / .exr files (or folders with them) into the window, or onto the .exe icon. **Browse with preview…** picks them by thumbnail.
 * **Light probes** (a round picture of the whole sphere): set the picture type to *Light probe: Angular map* (e.g. from HDRShop)
   or *Mirror ball* (a photo of a chrome ball). The viewer then opens them as a panorama to look around in; the overview
-  shows them unrolled as a 2:1 thumbnail. In the viewer, the projection button (or P) switches by hand.
+  shows them unrolled as a 2:1 thumbnail. In the viewer, the projection list in the top row has everything in one place:
+  *View* = normal / Panini / Fisheye / Little planet, *Picture is* (P) = 360° / flat picture / mirror ball / angular map;
+  cube map packages: 360° or flat (the whole panorama unrolled).
+* **Projection list, View part**: *normal*, *Panini* (vedutismo, the wide-view projection by Bruno Postle and
+  Thomas Sharpless known from Hugin) with a strength slider (d): very wide views up to 170° with straight verticals;
+  *Fisheye* (equidistant, up to 270°) and *Little planet* (stereographic, starts looking straight down, up to 330°).
+* **experimental** (fold-out section of the panel): *Piranesi* - only horizontally: the middle of the view is normal
+  perspective, towards the sides the near facades are squeezed instead of being stretched as in a normal wide view.
+  Sliders for the width of the undistorted middle (0-100 %) and how gently the squeeze sets in (0 = abrupt,
+  100 = very gentle). Based on Bruno Postle's discovery of
+  [Piranesi's perspective trick](https://medium.com/@brunopostle/piranesis-perspective-trick-6bcd7a754da9).
+  Fine for still views, rather odd while turning.
+* **Shift** slider (V switches it off / back on, prototype): like a shift lens on a view camera - looking up or down
+  slides the picture instead of tilting it. 100 % keeps verticals vertical, values in between let them converge less.
+  Works with every perspective (Panini + shift is Hugin's "General Panini"); the tilt is limited to where it
+  still works (picture edge at most 70° up / down). Strength and shift are remembered for each perspective;
+  defaults: Panini d 0.75 with 80 % shift, Piranesi 51 % (middle 25 %, soft 100) with 75 % shift.
+  "Save start view" in the converter's preview stores perspective, strength and shift in pano.json, so the package
+  opens that way (e.g. a building in Panini with shift); packages without it open in normal perspective.
 * Full 360x180 panoramas are stored as a **cube map** (about 20 % smaller, fits phones); untick it in the settings for equirectangular.
 * Settings: start EV (0 = scene values as they are, empty = automatic), max width, optional reference.hdr, output folder
   (default: `HDRPano-output` next to the .exe; settings are remembered in `HDRPano-Converter-settings.json`).
@@ -43,10 +61,16 @@ A single program, no Python and no server needed ([releases](https://github.com/
   shows folder, file count and size. Only folders directly inside the output folder that contain a pano.json qualify; it is
   removed from the list and from the overview index.html. The original .hdr/.exr and anything uploaded to a server are not touched.
 * "Preview/Edit" opens the package in the HDR viewer in your browser (hidden server on 127.0.0.1, ends with the window).
+* **More -> Replace picture…** gives the selected package a new picture - one HDR / EXR, or the exposures of a bracket series
+  (merged first). Title, date, groups, start exposure / view and the picture type stay; the nadir patch from the Defaults is
+  applied like for a new picture. Adding a picture whose package already exists (same name, e.g. after merging the same
+  series again) asks: Yes = replace that package's picture, No = add it as a new package (name_2 …), Cancel = leave it out.
+* **Merge brackets**: "Add the result to the list" (on by default) converts the merged HDR right away; off = only the HDR
+  is written next to the sources. A single merge is named after the series (`DSC_8578 Panorama_b_merged.hdr`).
 * The overview page is rebuilt automatically after every conversion / change / delete; **More -> Rebuild overview page** does it on demand,
   **More -> Open overview page** shows it.
 * The list shows a small picture of every panorama (width in Defaults, 0 = none; cached in `<output>\.thumbcache`), title, type, date and the
-  columns below. **Click a heading to sort** (again = reverse; names in natural order, Yaw / Tilt / FOV as numbers). The small field under each
+  columns below. **Click a heading to sort**, **drag the border between two headings** to change a column's width (remembered) (again = reverse; names in natural order, Yaw / Tilt / FOV as numbers). The small field under each
   heading **searches live** while you type (any part of the text, upper / lower case ignored; fields combine; Esc clears a field). Rows that do
   not match are hidden, not deleted - and are never reached by Apply / Delete.
 * The list shows type, initial **Yaw / Tilt / FOV** (what the viewer starts with: 0 / 0 / 90 unless a start view is stored) and the **Group** of every picture.
