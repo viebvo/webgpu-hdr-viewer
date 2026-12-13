@@ -6,6 +6,11 @@
   thumbnail browser.
 - **WebGPU HDR viewer** (`viewer.html`): shows panoramas, partial panoramas and flat pictures in true HDR in the browser.
 
+**New in v1.2.1**
+- Merging brackets: series shot in **half-stop** steps (0.5 EV) are now merged correctly. v1.2.0 rounded every EXIF
+  bracket step to thirds of a stop, so a 0.5 EV series was taken as 1/3 EV (result too flat, dull windows) or as 2/3 EV
+  (result too hard). If you merged half-stop brackets with v1.2.0, merge them again.
+
 **New in v1.2.0**
 - Viewer: **Dynamic range** slider for screens without HDR - move it left until faint clouds show in a bright sky. It is
   remembered in the browser (nothing is sent anywhere).

@@ -77,8 +77,9 @@ exposure step, tick alignment / auto white balance, Merge. The `.hdr` is saved n
 `--step 2` (known, equal EV step between the shots): with JPEGs the camera curve is flatter than sRGB, so the automatically estimated
 step comes out ~1.4x too large (highlights too bright, yellow cast); a known step fixes the curve exponent accordingly.
 When the steps are known (EXIF or typed), the whole camera curve is measured from the series (Debevec & Malik 1997), green
-measured and used for all channels; EXIF steps that are nearly equal are taken as one equal step (to 1/3 EV - the stored
-times are rounded): shadows, highlights and grey areas then match PTGui's HDR. Pixels alone cannot decide the curve's
+measured and used for all channels; EXIF steps that are nearly equal are taken as one equal step (snapped to 1/3 or
+1/2 EV, whichever is nearer - the stored times are rounded; a 0.5 EV series reads 1/20, 1/15, 1/10, 1/8 ...): shadows,
+highlights and grey areas then match PTGui's HDR. Pixels alone cannot decide the curve's
 steepness (a flatter curve and bigger steps explain the pixels equally well), so without EXIF choose the step if you know it.
 **Batch:** `--batch` (command line) or the **Batch: several pictures** tick in the dialog: give files and / or folders (sub folders included);
 files named `<name>_<number>.<ext>` (PTGui style, e.g. `DSC_8422 Panorama_b_0.tif` ... `_4.tif`) form one series per folder and name and every series

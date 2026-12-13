@@ -118,6 +118,10 @@ def estimate_ev(imgs, lin):
     return ev, spreads
 
 
+# exposure steps a camera's bracketing offers (EV): thirds and halves of a stop
+STEPS_EV = sorted({round(i / 3, 4) for i in range(1, 13)} | {i / 2 for i in range(1, 9)})
+
+
 def exif_ev(path):
     """log2 of the light an exposure collected (exposure time x ISO / f-number^2) from its EXIF data, or None."""
     try:
@@ -499,8 +503,11 @@ def run(paths, mode="blend", align="flow", ev=None, margin=1.25, curve="rb", des
             k = (exif[-1] - exif[0]) / max(ev[-1] - ev[0], 1e-6)
             d = np.diff(exif)
             if len(d) and d.max() - d.min() < 0.4:            # a bracketing series has equal steps: the EXIF times are
-                st = round(float(d.mean()) * 3) / 3              # rounded display values (1/350 s, 1/90 s ...); their
-                exif = [exif[0] + i * st for i in range(len(exif))]   # 0.1-0.2 EV errors bend the curve visibly
+                # rounded display values (1/350 s, 1/90 s ...) whose 0.1-0.2 EV errors bend the curve visibly, so the step
+                # is snapped to what cameras offer: thirds AND halves of a stop (a 0.5 EV series shows 1/20, 1/15, 1/10,
+                # 1/8 ... = 0.42, 0.58, 0.32 ... EV; snapping that to thirds gave 1/3 or 2/3 = far too flat or too steep)
+                st = min(STEPS_EV, key=lambda c: abs(c - float(d.mean())))
+                exif = [exif[0] + i * st for i in range(len(exif))]
             if 0.3 <= k <= 2.0:
                 lin = Lin(lin.lut, k)
                 log(f"exposure steps from EXIF: {[round(e - exif[ref], 2) for e in exif]} EV (estimated from the pixels: "
