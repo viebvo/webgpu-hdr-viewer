@@ -3,6 +3,13 @@
 Details of the formats and tools are in [REFERENCE.md](REFERENCE.md). See the viewer at work:
 [showreel](https://dativ.at/hdr/reel/) · [gallery](https://dativ.at/hdr/).
 
+**TL;DR**
+
+1. Put the [converter](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest) into a folder of your choice and start it.
+2. Drag your panoramas into its window.
+3. Upload the subfolder with the panoramas (`HDRPano-output`) to your website (https).
+4. Done: open `https://your-site/HDRPano-output/`.
+
 **What this is:** a true-HDR panorama viewer for the browser (`viewer.html`, WebGPU) plus a converter that turns
 `.hdr` / `.exr` panoramas into a small web format (SDR base image + gain map, ~9 MB for 8192 px) and merges
 bracketed series into HDR.

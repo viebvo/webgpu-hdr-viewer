@@ -13,6 +13,15 @@
 
 *See the viewer at work: a self-running tour through a cement works, in which you can grab the picture and look around at any time.*
 
+## TL;DR
+
+1. Put the [converter](https://github.com/viebvo/webgpu-hdr-viewer/releases/latest) into a folder of your choice and start it.
+2. Drag your panoramas into its window.
+3. Upload the subfolder with the panoramas (`HDRPano-output`) to your website (https).
+4. Done: open `https://your-site/HDRPano-output/`.
+
+## What it is
+
 On an HDR screen, windows, skies and lamps really shine: this is not tone mapping, the browser gets the light values.
 
 - **Viewer** – one HTML file, no server software. WebGPU with an extended-range canvas gives real HDR in

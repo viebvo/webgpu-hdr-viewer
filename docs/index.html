@@ -25,6 +25,9 @@
   code { padding: 1px 5px; }
   pre { padding: 12px 14px; overflow-x: auto; }
   small { color: #8a8a8a; }
+  .tldr { border: 1px solid #e0b43a; border-radius: 8px; padding: 14px 20px 8px; margin: 28px 0 0; font-size: 18px; }
+  .tldr h2 { margin: 0 0 8px; color: #e0b43a; }
+  .tldr li { margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -44,6 +47,16 @@
     <a href="https://github.com/viebvo/webgpu-hdr-viewer">Source on GitHub</a>
   </div>
 
+  <section class="tldr">
+    <h2>TL;DR</h2>
+    <ol>
+      <li>Put the <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">converter</a> into a folder of your choice and start it.</li>
+      <li>Drag your panoramas into its window.</li>
+      <li>Upload the subfolder with the panoramas (<code>HDRPano-output</code>) to your website (https).</li>
+      <li>Done: open <code>https://your-site/HDRPano-output/</code></li>
+    </ol>
+  </section>
+
   <h2>HDR from exposure brackets – drag, drop, done</h2>
   <p>Stitched your panorama once per exposure? Press <b>Merge brackets…</b> in the converter, drop the JPG, TIFF or PNG files
     and get an HDR file that goes straight on into the web format.</p>
@@ -55,15 +68,15 @@
   </ul>
   <p><small>Still rough around the edges: completely white and completely black areas sometimes get the wrong brightness.</small></p>
 
-  <h2>Set it up in three steps</h2>
-  <a href="screenshot-converter.png"><img class="shot" src="screenshot-converter.png" width="1562" height="1279" alt="The converter window: panorama list with thumbnails and the settings on the right"></a>
+  <h2>The same with more detail</h2>
+  <a href="screenshot-converter.png"><img class="shot" src="screenshot-converter.png" width="1572" height="1364" alt="The converter window: panorama list with thumbnails and the settings on the right"></a>
   <ol>
     <li><b>Get the converter</b> from the <a href="https://github.com/viebvo/webgpu-hdr-viewer/releases/latest">latest release</a>
       (Windows, macOS, Linux; no installation). The programs are not code-signed: on Windows choose <i>More info → Run anyway</i>,
       on macOS <i>System Settings → Privacy &amp; Security → Open Anyway</i>.</li>
     <li><b>Drop</b> your <code>.hdr</code> or <code>.exr</code> panoramas into the window. Each becomes a folder with the web files
       and a <code>view.html</code> that opens with a double click.</li>
-    <li><b>Publish</b>: copy <code>viewer.html</code> and the folders to any web space with https and link to them:
+    <li><b>Publish</b>: upload the whole output folder, it has an overview page. Or, with one viewer for all panoramas, copy <code>viewer.html</code> and the folders to any web space with https and link to them:
 <pre>&lt;site&gt;/viewer.html
 &lt;site&gt;/panos/&lt;name&gt;/pano.json, base.webp, gain.webp
 
