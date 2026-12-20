@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Quickstart and troubleshooting
+    url: https://github.com/viebvo/webgpu-hdr-viewer/blob/main/QUICKSTART.md
+    about: Installation, first steps, publishing, what to do when there is no HDR
+  - name: Does my screen show HDR?
+    url: https://dativ.at/hdr/hdrtest.html
+    about: Test page for screen and browser
+  - name: Report a security problem
+    url: https://github.com/viebvo/webgpu-hdr-viewer/blob/main/SECURITY.md
+    about: Please not as a public issue

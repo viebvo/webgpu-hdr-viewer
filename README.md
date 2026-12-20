@@ -94,7 +94,8 @@ You only want to look at an HDR file? Open the [viewer](https://viebvo.github.io
 - [REFERENCE.md](REFERENCE.md) – web format, `pano.json`, merging brackets, nadir patch, overview page templates
 
 The macOS and Linux programs are built and self-tested automatically but have seen little use on real machines so far.
-Reports are welcome in the [issues](https://github.com/viebvo/webgpu-hdr-viewer/issues).
+Reports and ideas are welcome in the [issues](https://github.com/viebvo/webgpu-hdr-viewer/issues/new/choose), in English or German;
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details. Security problems: [SECURITY.md](SECURITY.md).
 
 ## Credits and licence
 

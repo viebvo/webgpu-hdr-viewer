@@ -1,0 +1,20 @@
+name: Idea or wish
+description: Something that is missing or could work better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like to do?
+      description: Describe the task, not only the button - there may be a simpler way. English or German, both are fine.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Examples, links, pictures

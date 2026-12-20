@@ -1,0 +1,72 @@
+name: Something does not work
+description: A problem with the viewer, the converter or the local viewer app
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. A look at the [troubleshooting table](https://github.com/viebvo/webgpu-hdr-viewer/blob/main/QUICKSTART.md#6-troubleshooting) may already help.
+        English or German, both are fine. Issues are public: please leave out passwords and private file paths.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - Viewer in the browser (viewer.html, view.html)
+        - panoview.js in my own page
+        - HDR Pano Converter
+        - Merge brackets
+        - HDRPano-View (Windows)
+        - Command line scripts, upload.py
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: Screenshots help (drag them into this field). An HDR picture looks different in a screenshot - describe in words what you see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      placeholder: |
+        1. Drop a 10000 x 5000 .exr into the converter
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you downloaded, or "from source"
+      placeholder: v1.3.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and browser
+      placeholder: Windows 11, Chrome, NVIDIA RTX 4090 / Android phone model, Chrome
+    validations:
+      required: true
+  - type: dropdown
+    id: hdr
+    attributes:
+      label: HDR screen?
+      options:
+        - HDR screen, HDR switched on in the system
+        - HDR screen, HDR switched off
+        - No HDR screen
+        - I don't know
+  - type: textarea
+    id: log
+    attributes:
+      label: Messages
+      description: "Converter: tick *Show log* at the bottom right. Viewer: the info lines in the panel, or the browser console (F12)."
+      render: text
+  - type: input
+    id: link
+    attributes:
+      label: Link to the page or the picture
+      description: Optional. Only pictures you are allowed to share.
