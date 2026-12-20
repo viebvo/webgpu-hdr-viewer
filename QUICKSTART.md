@@ -49,7 +49,7 @@ macOS Finder: `chmod +x start-converter.*` once, then double-click `start-conver
    next to the converter), the folder also gets an `index.html` overview.
 2. Select a row (double-click = **Preview/Edit**: viewer in your browser, you can *Save start view* there): title and date (`{nr}` = number
    in the folder name), type of picture (sphere / cylinder / flat), start exposure, start view (Yaw / Tilt / FOV), **Groups**, then **Apply changes**. Several rows can be selected -
-   apply (only the fields you edited), delete and nadir patch work on all of them; the list shows a thumbnail, title, type, Yaw / Tilt / FOV, Group and date; click a heading to sort, type in the small field under it to search live.
+   apply (only the fields you edited), delete and nadir patch work on all of them; the list shows a thumbnail, title, type, Yaw / Tilt / FOV, Group and date; click a heading to sort, type in the small field under it to search live. Drag rows (or Alt + Up / Down) to change the order on the overview page.
 3. **Merge brackets...** turns a series of exposures (JPG/TIFF/PNG, no EXIF needed) into one `.hdr`. Tick *Batch* to merge
    many series at once: files named `<name>_1.tif`, `<name>_2.tif` ... (PTGui style) form one series each and give
    `<name>_merged.hdr`. If you know the exposure step choose it (0.5 / 1 / 2 EV ...), otherwise it is estimated
@@ -85,11 +85,26 @@ Needs only static hosting over https:
 ```
 
 Link to `viewer.html?src=panos/<name>/pano.json` (add `&ev=1.5` to override the start exposure).
+
+**Inside a page of your own:** `viewer/panoview.js` is the viewer without the page around it (one script, no dependencies, WebGPU with
+WebGL 2 as fallback):
+
+```html
+<div id="pano" style="width: 800px; height: 500px"></div>
+<script src="panoview.js" charset="utf-8"></script>
+<script>
+  const viewer = panoview.viewer('pano', { src: 'panos/my_pano/pano.json' });      // or { panorama: 'equirect.jpg' }
+</script>
+```
+
+All options, methods and events (start view, tours with hot spots, auto rotation ...) are listed at the top of the file.
+
 Optional `viewer-config.json` next to `viewer.html` adds a credit line in the corner and, if you want, makes the viewer refuse to be embedded in
 other sites: `{"credit": {"text": "© You", "url": "https://example.com/"}, "frameProtection": {"enabled": true, "siteName": "example.com"}}`
 (without the file: no credit, embedding allowed).
 Optional SFTP helper: `pip install -r requirements-upload.txt`, copy `upload_config.example.json` to `upload_config.json`
-(it holds your password, it is git-ignored), then `python upload.py web/<name> --dry-run` and without `--dry-run`.
+(it holds your password, it is git-ignored), run `python upload.py --trust-host` once (shows the fingerprint of the server's key to compare
+with the one your web hoster gives, and remembers it; unknown servers are refused), then `python upload.py web/<name> --dry-run` and without `--dry-run`.
 It never overwrites an existing package on the server.
 
 ## 6. Troubleshooting
@@ -97,7 +112,8 @@ It never overwrites an existing package on the server.
 | Symptom | Fix |
 |---|---|
 | Viewer shows SDR only | HDR is off in the OS / display, or not Chrome / Edge / Brave. Open `hdrtest.html`. |
-| Black page, "WebGPU" message | Page is not on https (or `localhost`), or the GPU / driver lacks WebGPU. `view.html` from the file explorer works. |
+| Picture, but never HDR ("WebGL 2" in the info line) | Page is not on https (or `localhost`), or the GPU / driver lacks WebGPU. `view.html` from the file explorer works. |
+| The phone does not turn the picture | Tap the phone symbol (top left) and allow the motion sensor; needs https. |
 | `ModuleNotFoundError` | You are not using the venv: `source .venv/bin/activate` or run `.venv/bin/python ...`. |
 | `No module named '_tkinter'` | Install tkinter (see section 2). |
 | Out of memory while converting | Lower *Parallel conversions* in Defaults, or the maximum width. |
@@ -109,7 +125,9 @@ It never overwrites an existing package on the server.
 |---|---|
 | `portable/converter_gui.py` | the converter window |
 | `convert.py` · `merge.py` · `nadir.py` · `overview.py` | conversion, bracket merge, nadir patch, overview page (also usable as scripts) |
-| `viewer.html` | the viewer (one file, no build step) |
+| `viewer.html` | the viewer, one ready-made file. It is built from the next three: change those, then `python viewer/build_hdr.py` |
+| `viewer/panoview.js` | the viewer itself, also for your own pages |
+| `viewer/hdr_page.html` · `viewer/build_hdr.py` | the page around it · puts both together |
 | `hdrtest.html` | HDR display check page |
 | `LICENSE` | MIT |
 | `upload.py` | optional SFTP upload |

@@ -360,6 +360,9 @@ def view_html_current(pkg):
 OVERVIEW_TEMPLATE = ""      # path of the overview page template ("" = the simple built-in page); set from the settings
 
 
+_OVERVIEW_LOCK = threading.Lock()
+
+
 def write_overview(out, template=None):
     """index.html in the output folder: thumbnails + links to every package's view.html, grouped by the packages' groups,
     made from the template (overview.py). Raises ValueError for an unusable template."""
@@ -372,7 +375,8 @@ def write_overview(out, template=None):
     tpl = OVERVIEW_TEMPLATE if template is None else template
     if tpl and not os.path.isfile(tpl):
         raise ValueError(f"the overview template does not exist: {tpl}")
-    return overview.build(out, template=tpl or None)
+    with _OVERVIEW_LOCK:                                       # moves and conversions may ask for it at the same time
+        return overview.build(out, template=tpl or None)
 
 
 # ------------------------------------------------------------------ deleting a package (Recycle Bin)
@@ -1400,6 +1404,72 @@ class ScrollHost(ttk.Frame):
             self.canvas.xview_moveto(0)
 
 
+class GroupOrderDialog(tk.Toplevel):
+    """The order of the groups on the overview page (groups.json)."""
+
+    def __init__(self, app, out, names):
+        super().__init__(app.root)
+        self.title("Order of the groups")
+        self.transient(app.root)
+        self.app, self.out = app, out
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Sections of the overview page, from top to bottom.\nPictures without a group always come first.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(0, 8))
+        row = ttk.Frame(f)
+        row.pack(fill="both", expand=True)
+        self.lb = tk.Listbox(row, height=min(16, max(6, len(names))), width=52, exportselection=False, activestyle="none")
+        self.lb.pack(side="left", fill="both", expand=True)
+        for n in names:
+            self.lb.insert("end", n)
+        side = ttk.Frame(row)
+        side.pack(side="left", fill="y", padx=(8, 0))
+        ttk.Button(side, text="Up", command=lambda: self.move(-1)).pack(fill="x")
+        ttk.Button(side, text="Down", command=lambda: self.move(1)).pack(fill="x", pady=(4, 0))
+        self.lb.bind("<B1-Motion>", self._drag)
+        self.lb.bind("<Alt-Up>", lambda e: self.move(-1))
+        self.lb.bind("<Alt-Down>", lambda e: self.move(1))
+        if names:
+            self.lb.selection_set(0)
+        bb = ttk.Frame(f)
+        bb.pack(fill="x", pady=(12, 0))
+        ttk.Button(bb, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(bb, text="Save", command=self.save).pack(side="right", padx=(0, 6))
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.lb.focus_set()
+
+    def _put(self, i, j):
+        if i != j and 0 <= j < self.lb.size():
+            t = self.lb.get(i)
+            self.lb.delete(i)
+            self.lb.insert(j, t)
+            self.lb.selection_clear(0, "end")
+            self.lb.selection_set(j)
+            self.lb.see(j)
+
+    def move(self, d):
+        sel = self.lb.curselection()
+        if sel:
+            self._put(sel[0], sel[0] + d)
+        return "break"
+
+    def _drag(self, e):
+        sel = self.lb.curselection()
+        if sel:
+            self._put(sel[0], self.lb.nearest(e.y))
+        return "break"
+
+    def save(self):
+        try:
+            overview.save_group_order(self.out, list(self.lb.get(0, "end")))
+        except (OSError, ValueError) as e:
+            messagebox.showerror("Order of the groups", f"groups.json could not be saved:\n{e}", parent=self)
+            return
+        self.destroy()
+        self.app._reorder()
+        self.app._overview_later()
+
+
 class ColumnBar(tk.Frame):
     """The list's own heading row (click = sort) with a small search field under every heading, aligned with the Treeview columns.
     Typing in a field filters the list live (the typed text is searched anywhere in that column)."""
@@ -1550,7 +1620,8 @@ class App:
         self.v_thumb = tk.StringVar(value="96")          # width of the little picture in the list (0 = none)
         self._thumbs, self._blank = {}, None
         self._thumb_q, self._thumb_thread = queue.Queue(), None
-        self.sort_col, self.sort_rev, self._reorder_pending = None, False, False
+        self.sort_col, self.sort_rev, self._reorder_pending = None, False, False      # sort_col None = page order
+        self._drag, self._order_undo, self._ov_after = None, [], None
         self.v_template = tk.StringVar(value="")
         self._nworkers = 0
         self.v_nadir_level = tk.StringVar(value="1.0")
@@ -1597,6 +1668,17 @@ class App:
             qm.add_radiobutton(label=f"{px} px", value=str(px), variable=self.v_qb_size, command=self._qb_size_from_menu)
         om.add_cascade(label="Thumbnail size in the preview browser", menu=qm)
         mb.add_cascade(label="Options", menu=om)
+        pm = self._order_menu = tk.Menu(mb, tearoff=0, postcommand=self._order_menu_state)
+        pm.add_command(label="Show the page order", command=self.show_page_order)
+        pm.add_command(label="Move up", accelerator="Alt+Up", command=lambda: self.move_rows(-1))
+        pm.add_command(label="Move down", accelerator="Alt+Down", command=lambda: self.move_rows(1))
+        pm.add_command(label="Undo the last move", accelerator="Ctrl+Z", command=self.undo_order)
+        pm.add_separator()
+        pm.add_command(label="Use this sorting for the page", command=self.use_sorting)
+        pm.add_command(label="Back to the order of the folder names", command=self.reset_order)
+        pm.add_separator()
+        pm.add_command(label="Order of the groups…", command=self.group_order)
+        mb.add_cascade(label="Page order", menu=pm)
         self.root.configure(menu=mb)
 
     def _thumb_from_menu(self):
@@ -1653,6 +1735,14 @@ class App:
         left.grid(row=0, column=0, sticky="nsew")
         self.bar = ColumnBar(left, COLS, self.sort_by, self._reorder_later, self.sc, on_resize=self._col_resized)
         self.bar.pack(side="top", fill="x")
+        of = ttk.Frame(left)                                 # under the list: the order of the overview page
+        of.pack(side="bottom", fill="x", pady=(4, 0))
+        self.b_groups = ttk.Button(of, text="Order of the groups…", command=self.group_order)
+        self.b_groups.pack(side="right")
+        self.b_usesort = ttk.Button(of, text="Use this sorting for the page", command=self.use_sorting)
+        self.b_pageorder = ttk.Button(of, text="Show the page order", command=self.show_page_order)
+        self.l_order = ttk.Label(of, text="", style="Hint.TLabel", width=10)
+        self.l_order.pack(side="left", fill="x", expand=True)
         tl = ttk.Frame(left)
         tl.pack(side="top", fill="both", expand=True)
         self.tree = ttk.Treeview(tl, columns=[c[0] for c in COLS[1:]], selectmode="extended", show="tree",   # headings = ColumnBar
@@ -1678,6 +1768,14 @@ class App:
         self.tree.bind("<Double-1>", self._on_double)
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
         self.tree.bind("<Configure>", self._tree_fit)
+        self.dropline = tk.Frame(self.tree, bg="#c08a00", height=max(2, int(2 * self.sc)))
+        self.tree.bind("<ButtonPress-1>", self._drag_press)
+        self.tree.bind("<B1-Motion>", self._drag_move)
+        self.tree.bind("<ButtonRelease-1>", self._drag_release)
+        self.tree.bind("<Escape>", lambda e: self._drag_end())
+        self.tree.bind("<Alt-Up>", lambda e: self.move_rows(-1))
+        self.tree.bind("<Alt-Down>", lambda e: self.move_rows(1))
+        self.tree.bind("<Control-z>", lambda e: self.undo_order())
 
         # ---- right: inspector for the selected picture
         right = ttk.Frame(self.main, width=int(340 * self.sc))
@@ -2043,11 +2141,12 @@ class App:
         except Exception:  # noqa: BLE001
             return
         vv = view_values(m)
+        job["groups"] = groups_of(m)
         for col, val in (("title", str(m.get("title") or "")), ("type", type_label(m)),
                          ("yaw", "–" if vv is None else fmt_deg(vv[0])),
                          ("tilt", "–" if vv is None else fmt_deg(vv[1])), ("fov", "–" if vv is None else fmt_deg(vv[2])),
                          ("ev", "auto" if m.get("viewExposure") is None else f"{m['viewExposure']:+g}".replace("+0", "0")),
-                         ("group", ", ".join(groups_of(m))), ("date", str(m.get("date") or ""))):
+                         ("group", ", ".join(job["groups"])), ("date", str(m.get("date") or ""))):
             self.tree.set(iid, col, val)
         self._queue_thumb(iid)
         self._reorder_later()
@@ -2075,6 +2174,10 @@ class App:
         vis = [i for i in ids if row_matches(filt, {c: self._cell(i, c) for c in filt})]
         if self.sort_col:
             vis.sort(key=lambda i: sort_key(self.sort_col, self._cell(i, self.sort_col)), reverse=self.sort_rev)
+        else:
+            place = {n: i for i, n in enumerate(self._page_rows()[1])}
+            vis.sort(key=lambda i: place.get(self._page_name(i), len(place)))           # pictures not converted yet: last
+        self._order_note()
         shown = set(vis)
         hidden = [i for i in ids if i not in shown]
         gone = [i for i in hidden if i in self.tree.selection()]
@@ -2085,6 +2188,223 @@ class App:
         for n, iid in enumerate(vis):
             self.tree.move(iid, "", n)
         self.status_filter_note(len(vis), len(ids))
+
+    # ---- order of the overview page (order.json): rows are moved with the mouse or Alt + arrow keys
+    def _page_name(self, iid):
+        """Folder name of a converted picture in the current output folder, else None."""
+        pkg = self.jobs[iid].get("pkg")
+        if not pkg or os.path.normcase(os.path.dirname(os.path.abspath(pkg))) != os.path.normcase(os.path.abspath(self.v_out.get().strip())):
+            return None
+        return os.path.basename(pkg)
+
+    def _page_rows(self):
+        """(saved order, names as the page shows them, {name: section}); section 0 = without a group, then the groups.
+        A picture in several groups is listed in the first of them."""
+        out = self.v_out.get().strip()
+        groups = {}
+        for iid, job in self.jobs.items():
+            n = self._page_name(iid)
+            if n:
+                groups[n] = job.get("groups") or []
+        order = overview.page_order(groups, overview.load_order(out))
+        rank = {g: i + 1 for i, g in enumerate(overview.sort_groups([g for gs in groups.values() for g in gs], overview.load_groups_file(out)))}
+        section = {n: min((rank[g] for g in gs), default=0) for n, gs in groups.items()}
+        return order, sorted(order, key=lambda n: section[n]), section
+
+    def _order_note(self):
+        if self.sort_col:
+            name = next(c[1] for c in COLS if c[0] == self.sort_col)
+            self.l_order.config(text=f"Sorted by {name} (this list only)")
+            self.b_usesort.pack(side="right", padx=(0, 6))
+            self.b_pageorder.pack(side="right", padx=(0, 6))
+        else:
+            self.b_usesort.pack_forget()
+            self.b_pageorder.pack_forget()
+            self.l_order.config(text="Order of the overview page: drag rows, or Alt + ↑ / ↓")
+
+    def _order_menu_state(self):
+        m, rows = self._order_menu, any(self._page_name(i) for i in self.jobs)
+        can = "normal" if rows and not self.sort_col and self._movable() else "disabled"
+        for i, st in ((0, "normal" if self.sort_col else "disabled"), (1, can), (2, can),
+                      (3, "normal" if self._order_undo else "disabled"),
+                      (5, "normal" if self.sort_col and rows else "disabled"),
+                      (6, "normal" if overview.load_order(self.v_out.get().strip()) else "disabled")):
+            m.entryconfigure(i, state=st)
+
+    def show_page_order(self):
+        self.sort_col, self.sort_rev = None, False
+        self.bar.mark(None, False)
+        self._reorder()
+
+    def _save_order(self, names, undo=True):
+        out = self.v_out.get().strip()
+        old = overview.load_order(out)
+        try:
+            overview.save_order(out, names)
+        except OSError as e:
+            messagebox.showerror("Page order", f"The order could not be saved:\n{e}")
+            return False
+        if undo:
+            self._order_undo = self._order_undo[-49:] + [(out, old)]
+        self._reorder()
+        self._overview_later()
+        return True
+
+    def _overview_later(self):
+        """index.html is written once, shortly after the last of several moves."""
+        if self._ov_after:
+            self.root.after_cancel(self._ov_after)
+
+        def go():
+            self._ov_after = None
+            self.rebuild_overview()
+        self._ov_after = self.root.after(800, go)
+
+    def undo_order(self):
+        while self._order_undo:
+            out, old = self._order_undo.pop()
+            if os.path.normcase(out) == os.path.normcase(self.v_out.get().strip()):
+                if self._save_order(old, undo=False):
+                    self.status.config(text="Last move undone.")
+                break
+        return "break"
+
+    def use_sorting(self):
+        """The order the list has now (all pictures, also those hidden by a search) becomes the order of the page."""
+        if not self.sort_col:
+            return
+        rows = sorted(self.jobs, key=lambda i: sort_key(self.sort_col, self._cell(i, self.sort_col)), reverse=self.sort_rev)
+        names = list(dict.fromkeys(n for n in map(self._page_name, rows) if n))
+        if names and self._save_order(names):
+            self.show_page_order()
+            self.status.config(text="The page now uses this sorting (Ctrl+Z = undo).")
+
+    def reset_order(self):
+        if self._save_order([]):
+            self.show_page_order()
+            self.status.config(text="The page is in the order of the folder names (Ctrl+Z = undo).")
+
+    def group_order(self):
+        out = self.v_out.get().strip()
+        names = overview.sort_groups([g for i, j in self.jobs.items() if self._page_name(i) for g in j.get("groups") or []],
+                                     overview.load_groups_file(out))
+        if names:
+            GroupOrderDialog(self, out, names)
+        else:
+            messagebox.showinfo("Order of the groups", "No picture is in a group yet.")
+
+    def _movable(self):
+        return [n for n in (self._page_name(i) for i in self.tree.get_children() if i in self.tree.selection()) if n]
+
+    def _drop(self, names, iid, below):
+        """Move the pictures `names` above (or below) the row iid."""
+        order, shown, section = self._page_rows()
+        target = self._page_name(iid)
+        gap = shown.index(target) + int(below) if target else len(shown)                # a row that is not converted yet: the end
+        new = overview.move_in_order(order, shown, section, names, gap)
+        if new == order:
+            if len(set(section.values())) > 1:
+                self.status.config(text="Not moved: a picture stays inside its group (Order of the groups… moves whole groups).")
+            return
+        if self._save_order(new):
+            self.status.config(text=f"{len(names)} picture(s) moved (Ctrl+Z = undo).")
+            for i in self.tree.selection():
+                self.tree.see(i)
+                break
+
+    def move_rows(self, step):
+        """Alt + arrow key: the selected rows one place up / down."""
+        names = self._movable()
+        if self.sort_col or not names:
+            self.status.config(text="Rows can be moved in the page order (button “Show the page order”)." if self.sort_col
+                               else "Select converted pictures to move them.")
+            return "break"
+        rows = list(self.tree.get_children())
+        idx = [k for k, i in enumerate(rows) if self._page_name(i) in names]
+        k = idx[0] - 1 if step < 0 else idx[-1] + 1
+        if 0 <= k < len(rows) and self._page_name(rows[k]):
+            self._drop(names, rows[k], step > 0)
+        return "break"
+
+    def _drag_press(self, e):
+        self._drag_end()
+        iid = self.tree.identify_row(e.y)
+        if not iid or e.state & 0x0005:                                                 # Shift / Ctrl: ordinary selecting
+            return None
+        self._drag = dict(iid=iid, y0=e.y, y=e.y, on=False, many=iid in self.tree.selection() and len(self.tree.selection()) > 1)
+        if self._drag["many"]:                                                          # keep the selection: it may be dragged
+            self.tree.focus_set()
+            self.tree.focus(iid)
+            return "break"
+        return None
+
+    def _drag_move(self, e):
+        d = self._drag
+        if not d:
+            return None
+        d["y"] = e.y
+        if not d["on"]:
+            if abs(e.y - d["y0"]) < 6 * self.sc:
+                return "break"
+            if self.sort_col or not self._movable():
+                self.move_rows(0)                                                       # only says why
+                self._drag = None
+                return "break"
+            d["on"] = True
+            self.tree.config(cursor="fleur")
+            self._drag_scroll()
+        self._drag_line()
+        return "break"
+
+    def _drag_target(self):
+        """(row, below?) under the mouse."""
+        rows = self.tree.get_children()
+        y = max(0, min(self._drag["y"], self.tree.winfo_height() - 1))
+        iid = self.tree.identify_row(y)
+        if not iid:
+            return rows[-1], True
+        x, y0, w, h = self.tree.bbox(iid)
+        return iid, y > y0 + h / 2
+
+    def _drag_line(self):
+        iid, below = self._drag_target()
+        box = self.tree.bbox(iid)
+        if box:
+            self.dropline.place(x=0, y=max(0, box[1] + (box[3] if below else 0) - 1), relwidth=1)
+        else:
+            self.dropline.place_forget()
+
+    def _drag_scroll(self):
+        """Scroll while the mouse is held at the upper / lower edge of the list."""
+        d = self._drag
+        if not d or not d["on"]:
+            return
+        edge, h = 24 * self.sc, self.tree.winfo_height()
+        step = -1 if d["y"] < edge else 1 if d["y"] > h - edge else 0
+        if step:
+            self.tree.yview_scroll(step, "units")
+            self._drag_line()
+        self.root.after(90, self._drag_scroll)
+
+    def _drag_release(self, e):
+        d = self._drag
+        if not d:
+            return None
+        if d["on"]:
+            d["y"] = e.y
+            target, names = self._drag_target(), self._movable()
+            self._drag_end()
+            self._drop(names, *target)
+            return "break"
+        self._drag_end()
+        if d["many"]:                                                                   # a plain click on one of several rows
+            self.tree.selection_set(d["iid"])
+        return None
+
+    def _drag_end(self):
+        self._drag = None
+        self.dropline.place_forget()
+        self.tree.config(cursor="")
 
     def status_filter_note(self, shown, total):
         if shown != total and not self.busy:
@@ -2844,6 +3164,13 @@ class App:
     def _close(self):
         if self.busy and not messagebox.askyesno("Quit", "A conversion is still running. Quit anyway?"):
             return
+        if self._ov_after:                                   # moved just now: the page is not written yet
+            self.root.after_cancel(self._ov_after)
+            self._ov_after = None
+            try:
+                write_overview(self.v_out.get().strip())
+            except Exception:  # noqa: BLE001
+                pass
         self.root.destroy()
 
     # ------------------------------------------------------------------ background work
@@ -2952,8 +3279,8 @@ def selftest(files):
             check(True, f"convert {os.path.basename(f)} ({w}x{h}) -> {os.path.basename(pkg)}: {describe(pkg, time.time() - t0)}")
             u = srv.url(pkg, False)
             base, tok = u.split("/viewer.html")[0], u.split("pkg/")[1].split("/")[0]
-            for path in ("/viewer.html", f"/pkg/{tok}/pano.json", f"/pkg/{tok}/base.webp"):
-                check(len(urllib.request.urlopen(base + path, timeout=10).read()) > 100, f"http {path}")
+            for what, path in (("viewer.html", "/viewer.html"), ("pano.json", f"/pkg/{tok}/pano.json"), ("base.webp", f"/pkg/{tok}/base.webp")):
+                check(len(urllib.request.urlopen(base + path, timeout=10).read()) > 100, f"http {what}")      # no address with its token in the log
             try:
                 urllib.request.urlopen(base + "/../../etc/passwd", timeout=5)
                 check(False, "path escape served")
@@ -3115,6 +3442,22 @@ def selftest(files):
         check(page.index(">Zeta<") < page.index(">Alpha<") and "Zeta &lt;intro&gt; &amp; more" in page and page.count(f'href="{nm}/view.html"') == 2
               and page.count('class="c"') == n + 1, f"overview: {n} picture(s), groups in order (Zeta before Alpha), first picture in both, text escaped")
         check(os.path.isfile(os.path.join(out, "thumbs", os.path.basename(allp[0]) + ".jpg")), "overview: thumbnails made")
+        # page order: order.json, groups
+        names = [os.path.basename(d) for d in allp]
+        overview.save_order(out, names[::-1])
+        check([x[0] for x in overview.scan(out)] == names[::-1], "page order: order.json turns the pictures around")
+        overview.save_group_order(out, ["Alpha", "Zeta"])
+        write_overview(out)
+        page = open(os.path.join(out, "index.html"), encoding="utf-8").read()
+        check(page.index(">Alpha<") < page.index(">Zeta<") and "Zeta &lt;intro&gt;" in page, "page order: groups changed, their text stays")
+        overview.save_group_order(out, ["Zeta", "Alpha"])
+        overview.save_order(out, [])
+        check([x[0] for x in overview.scan(out)] == names and overview.page_order(["x", "B", "a"], ["X"]) == ["x", "a", "B"],
+              "page order: without order.json by name, new pictures last")
+        sec = dict(a=0, c=0, b=1, d=1, e=1, f=1)
+        mv = lambda m, g: "".join(overview.move_in_order("abcdef", "acbdef", sec, m, g))  # noqa: E731
+        check([mv("f", 2), mv("f", 0), mv("b", 6), mv("be", 5), mv("c", 0), mv("d", 3)]
+              == ["afbcde", "afbcde", "acdefb", "acdbef", "cabdef", "abcdef"], "page order: moved rows stay inside their group")
         tpl = os.path.join(out, "Vorlage ü.html")
         with open(tpl, "w", encoding="utf-8") as tf:
             tf.write('<!-- hdrpano: url="x/{name}/" thumb="t/{name}.png" encoding="cp1252" newline="crlf" -->\n<h1>{{COUNT}} pictures ä</h1>\n'

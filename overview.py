@@ -9,6 +9,9 @@ in its pano.json; set them in the converter). The page shows the pictures withou
 
     { "Cement Works, May 2012": { "text": "Photographed in May 2012 ...", "order": 1 } }
 
+Inside a section the pictures are in the order of `PANOS_DIR/order.json` ({"panoramas": ["folder name", ...]}, written by the
+converter when rows are moved); pictures that are not in it come last. Without that file: by folder name.
+
 TEMPLATE = an ordinary HTML file. Rules (the built-in default shows all of them, print it with --print-default-template):
 
   {{CONTENT}}                      where the generated sections go (required)
@@ -81,9 +84,9 @@ MONTHS = ["January", "February", "March", "April", "May", "June", "July", "Augus
 
 # ------------------------------------------------------------------ packages
 def scan(panos_dir):
-    """[(name, folder, meta)] of every sub folder with a pano.json, sorted by name."""
+    """[(name, folder, meta)] of every sub folder with a pano.json, in page order (order.json, else by name)."""
     res = []
-    for name in sorted(os.listdir(panos_dir), key=str.lower):
+    for name in page_order(os.listdir(panos_dir), load_order(panos_dir)):
         d = os.path.join(panos_dir, name)
         pj = os.path.join(d, "pano.json")
         if os.path.isfile(pj):
@@ -107,6 +110,82 @@ def load_groups_file(panos_dir):
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def sort_groups(names, gmeta):
+    """Group names in the order of the page: `order` in groups.json, then by name."""
+    def key(g):
+        n = gmeta[g].get("order", 1e9) if isinstance(gmeta.get(g), dict) else 1e9
+        return (n if isinstance(n, (int, float)) else 1e9, g.lower())
+    return sorted(set(names), key=key)
+
+
+ORDER_FILE = "order.json"
+
+
+def load_order(panos_dir):
+    """Folder names in the order the user gave them ([] = none saved)."""
+    try:
+        with open(os.path.join(panos_dir, ORDER_FILE), encoding="utf-8") as f:
+            d = json.load(f)
+        return [str(n) for n in d["panoramas"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def page_order(names, order):
+    """names sorted by the saved order; names that are not in it come last, by name."""
+    pos = {}
+    for i, n in enumerate(order):
+        pos.setdefault(n.lower(), i)
+    return sorted(names, key=lambda n: (pos.get(n.lower(), len(order)), n.lower()))
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)                                    # never a half written file
+
+
+def save_order(panos_dir, names):
+    """Save the order; [] = back to the folder names (removes the file)."""
+    path = os.path.join(panos_dir, ORDER_FILE)
+    if names:
+        _write_json(path, {"panoramas": list(names)})
+    elif os.path.isfile(path):
+        os.remove(path)
+
+
+def save_group_order(panos_dir, names):
+    """Number the groups in groups.json in this order; texts and everything else in the file stay."""
+    path = os.path.join(panos_dir, "groups.json")
+    data = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)                              # unreadable: ValueError, the file is left alone
+        if not isinstance(data, dict):
+            raise ValueError("groups.json is not a list of groups")
+    for i, g in enumerate(names):
+        data[g] = {**(data[g] if isinstance(data.get(g), dict) else {}), "order": i}
+    _write_json(path, data)
+
+
+def move_in_order(order, shown, section, moved, gap):
+    """New order after `moved` was dropped at position `gap` of the list `shown` (all names as listed, section by section;
+    section[name] = its section). A picture never leaves its section: dropped outside, it goes to the near end of it.
+    Only the moved names change their place in `order`."""
+    order, moved = list(order), set(moved)
+    for sec in dict.fromkeys(section[n] for n in shown if n in moved):
+        block = [n for n in shown if n in moved and section[n] == sec]
+        rest = [(i, n) for i, n in enumerate(shown) if section[n] == sec and n not in moved]
+        if not rest:
+            continue
+        after = [n for i, n in rest if i >= gap]
+        order = [n for n in order if n not in block]
+        at = order.index(after[0]) if after else order.index(rest[-1][1]) + 1
+        order[at:at] = block
+    return order
 
 
 def make_thumb(pkg_dir, dest, width):
@@ -283,8 +362,7 @@ def build(panos_dir, out_file=None, template=None, thumbs_dir=None, log=print):
     cards = {n: c[0] for n, c in both.items()}
     gcards = {n: c[1] for n, c in both.items()}
     ungrouped = [n for n, _d, m in pk if not groups_of(m)]
-    names = sorted({g for _n, _d, m in pk for g in groups_of(m)},
-                   key=lambda g: ((gmeta.get(g) or {}).get("order", 1e9) if isinstance(gmeta.get(g), dict) else 1e9, g.lower()))
+    names = sort_groups({g for _n, _d, m in pk for g in groups_of(m)}, gmeta)
     blocks = []
     if ungrouped:
         blocks.append(fill(snips["top"].strip("\n"), dict(CARDS="\n".join(cards[n] for n in ungrouped), COUNT=len(pk))))

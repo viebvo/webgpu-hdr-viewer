@@ -81,6 +81,10 @@ A single program, no Python and no server needed ([releases](https://github.com/
   (`upload.py <package> --update-meta` sends only the changed pano.json). Only the fields you edit are applied; other values of each picture stay as they are
   (a field that differs inside the selection is shown empty). Groups: a check list (click = on / off for all selected, `▣` = only some have it); a new name is typed in the field below the list + **Add**;
   unused groups vanish from the list. The list column **EV** shows the start exposure of each picture (`auto` = none saved).
+* **Order of the overview page**: unless you click a heading, the list is in the order of `index.html`. Drag rows with the mouse or press **Alt + Up / Down** (several
+  selected rows move together, **Ctrl+Z** = undo). A picture stays inside its group; **Order of the groups…** moves whole groups. After sorting by a heading,
+  **Use this sorting for the page** takes that order over. New pictures come last. Saved in `order.json` (pictures) and `groups.json` (groups) of the output
+  folder; the packages are not changed. Menu **Page order** has all of it, also the way back to the order of the folder names.
 * Output per file: `<output>/<name>/pano.json, base.webp, gain.webp` - same packages as convert.py.
 * Upload is NOT part of the .exe (use upload.py).
 

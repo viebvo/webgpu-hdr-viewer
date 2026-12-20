@@ -11,12 +11,13 @@
 ## Setup
 
 See [QUICKSTART.md](QUICKSTART.md): released program, or `./start-converter.sh` / `start-converter.bat` (creates a virtual environment and installs `requirements.txt`).
-The SFTP upload additionally needs `pip install -r requirements-upload.txt`; copy `upload_config.example.json` to `upload_config.json` (it holds a password and is git-ignored).
+The SFTP upload additionally needs `pip install -r requirements-upload.txt`; copy `upload_config.example.json` to `upload_config.json` (it holds a password and is git-ignored). Run `python upload.py --trust-host` once: it shows the server's key fingerprint to compare with the one your web hoster gives, and remembers it. Unknown servers are refused.
 
 ## Command line
 
 ```bash
 python convert.py my_pano.hdr --reference --ev 2.5
+python upload.py --trust-host
 python upload.py web/my_pano --dry-run
 python upload.py web/my_pano
 python upload.py web/my_pano --update-meta
@@ -31,6 +32,8 @@ python upload.py web/my_pano --update-meta
 ```
 
 Direct viewer links: `viewer.html?src=panos/<name>/pano.json`. Add `&ev=1.5` to override the exposure.
+Embedded in an iframe the panel starts collapsed; `&panel=open` / `&panel=closed` decides it either way. The short link
+`panos/<name>/` passes its own parameters on to the viewer (`panos/<name>/?panel=closed&yaw=90`).
 The page needs **https** because WebGPU only runs in a secure context.
 
 ## Safety rules
@@ -119,6 +122,9 @@ pictures without a group first, then one section per group. Optional `groups.jso
 ```json
 { "Cement Works, May 2012": { "text": "Photographed in May 2012 ...", "order": 1 } }
 ```
+
+The order inside a section comes from `order.json` in the same folder (`{"panoramas": ["folder name", ...]}`), written by the converter when rows are
+moved (see `portable/README.md`); pictures that are not in it come last, without the file the folder names decide.
 
 Groups in the inspector (works on all selected pictures): a **list with check boxes**, one line per group that exists in the output folder.
 Click = switch the group on / off for every selected picture (`☑` all of them have it, `▣` only some, `☐` none). A new name: type it, **Add**.

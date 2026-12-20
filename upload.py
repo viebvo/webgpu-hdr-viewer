@@ -8,6 +8,7 @@ Safety rules:
     (the old one is then kept as viewer_<timestamp>.html)
   * reference.hdr (comparison copy) is never uploaded
   * every real upload is appended to upload_log.jsonl
+  * connects only to a server whose key is known (--trust-host, once per server)
 
 Remote layout (below remote_root):
   viewer.html
@@ -19,13 +20,17 @@ Configuration: upload_config.json (copy upload_config.example.json and fill in).
 Usage:
   .venv/Scripts/python upload.py web/<name> [--dry-run] [--update-viewer] [--offline]
   .venv/Scripts/python upload.py web/<name> --update-meta [--dry-run]   (only pano.json, e.g. new exposure)
+  .venv/Scripts/python upload.py --trust-host                             (once per server: check and remember its key)
 """
 import argparse
+import base64
 import datetime
+import hashlib
 import html
 import json
 import os
 import posixpath
+import socket
 import stat
 import sys
 
@@ -63,6 +68,7 @@ def link_page(meta, name):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta property="og:title" content="{title}">
 <meta property="og:image" content="../../thumbs/{html.escape(name)}.jpg">
+<script>location.replace({json.dumps(target)} + location.search.replace(/^[?]/, '&'))</script>
 <meta http-equiv="refresh" content="0; url={html.escape(target)}">
 </head><body style="background:#000;color:#ccc;font-family:system-ui,sans-serif">
 <p><a href="{html.escape(target)}" style="color:#c9a227">{title} – open HDR panorama</a></p>
@@ -95,20 +101,76 @@ def plan(pkg_dir):
     return name, meta, ops
 
 
+def _host_name(cfg):
+    """The server as it is written in a known_hosts file."""
+    return cfg["host"] if int(cfg["port"]) == 22 else f"[{cfg['host']}]:{int(cfg['port'])}"
+
+
+def fingerprint(key):
+    """SHA256 fingerprint of a server key, written like ssh and the web hosters do."""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+
+
 def sftp_connect(cfg):
+    """Connects only to a server whose key is known (./known_hosts or the user's ~/.ssh/known_hosts): the password is
+    never sent to an unknown server. `upload.py --trust-host` shows a new server's key and remembers it."""
     import paramiko
     client = paramiko.SSHClient()
     client.load_system_host_keys()
     known = os.path.join(CFG_DIR, "known_hosts")
     if os.path.exists(known):
         client.load_host_keys(known)
-    # First connection: remember the server key in ./known_hosts (trust on first use).
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(cfg["host"], port=int(cfg["port"]), username=cfg["username"],
-                   password=cfg.get("password") or None,
-                   key_filename=cfg.get("key_file") or None, timeout=20)
-    client.save_host_keys(known)
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    name = _host_name(cfg)
+    try:
+        client.connect(cfg["host"], port=int(cfg["port"]), username=cfg["username"],
+                       password=cfg.get("password") or None,
+                       key_filename=cfg.get("key_file") or None, timeout=20)
+    except paramiko.BadHostKeyException as e:
+        client.close()
+        raise RuntimeError(f"the key of {name} has CHANGED (now {fingerprint(e.key)}). Nothing was sent. Ask the web hoster; "
+                           f"if the new key is right, delete the old line in {known} and run: python upload.py --trust-host") from e
+    except paramiko.SSHException as e:
+        client.close()
+        if "not found in known_hosts" in str(e):
+            raise RuntimeError(f"the server {name} is not known yet, nothing was sent. Run once: python upload.py --trust-host") from e
+        raise
     return client, client.open_sftp()
+
+
+def trust_host(cfg, ask=input):
+    """Shows the server's key and, after a yes, stores it in ./known_hosts. No user name or password is sent. -> True = known"""
+    import paramiko
+    known, name = os.path.join(CFG_DIR, "known_hosts"), _host_name(cfg)
+    keys = paramiko.HostKeys()
+    if os.path.exists(known):
+        keys.load(known)
+    with socket.create_connection((cfg["host"], int(cfg["port"])), timeout=20) as sock:
+        t = paramiko.Transport(sock)
+        try:
+            t.start_client(timeout=20)
+            key = t.get_remote_server_key()
+        finally:
+            t.close()
+    print(f"Server       {name}\nKey type     {key.get_name()}\nFingerprint  {fingerprint(key)}")
+    if keys.check(name, key):
+        print("This key is already known.")
+        return True
+    if (keys.lookup(name) or {}).get(key.get_name()):
+        raise RuntimeError(f"a DIFFERENT key is stored for this server. Ask the web hoster; if the new key is right, "
+                           f"delete the old line in {known} and run this again")
+    print("Compare the fingerprint with the one your web hoster shows.")
+    try:
+        yes = ask("Trust this server from now on? (yes / no) ").strip().lower() == "yes"
+    except EOFError:
+        yes = False
+    if not yes:
+        print("Not stored.")
+        return False
+    keys.add(name, key.get_name(), key)
+    keys.save(known)
+    print(f"Stored in {known}")
+    return True
 
 
 def exists(sftp, path):
@@ -244,14 +306,19 @@ def uploaded_names():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("package", help="package folder, e.g. web/kirche_hd")
+    ap.add_argument("package", nargs="?", help="package folder, e.g. web/kirche_hd")
+    ap.add_argument("--trust-host", action="store_true", help="first use: show the server's key and remember it (nothing is uploaded)")
     ap.add_argument("--dry-run", action="store_true", help="check and show the plan, change nothing")
     ap.add_argument("--update-viewer", action="store_true", help="replace viewer.html on the server")
     ap.add_argument("--offline", action="store_true", help="local plan only, no server connection")
     ap.add_argument("--update-meta", action="store_true",
                     help="only replace pano.json of an already uploaded panorama (e.g. new viewExposure)")
     a = ap.parse_args()
+    if not a.package and not a.trust_host:
+        ap.error("package folder missing")
     try:
+        if a.trust_host:
+            sys.exit(0 if trust_host(load_config()) else 1)
         if a.update_meta:
             return update_meta(a.package, dry_run=a.dry_run)
         upload(a.package, dry_run=a.dry_run or a.offline, update_viewer=a.update_viewer, offline=a.offline)

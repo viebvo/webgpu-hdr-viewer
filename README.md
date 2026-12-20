@@ -15,8 +15,11 @@
 
 On an HDR screen, windows, skies and lamps really shine: this is not tone mapping, the browser gets the light values.
 
-- **Viewer** – one HTML file, no build step, no server software. WebGPU with an extended-range canvas gives real HDR in
-  Chrome, Edge and Brave; everything else gets a tone-mapped SDR view automatically. Spherical, cylindrical and flat pictures.
+- **Viewer** – one HTML file, no server software. WebGPU with an extended-range canvas gives real HDR in
+  Chrome, Edge and Brave; everything else gets a tone-mapped SDR view automatically, browsers without WebGPU through WebGL 2.
+  Spherical, cylindrical and flat pictures and light probes; on phones also turned by moving the device.
+- **Viewer for your own pages** – the same code as a script without dependencies, [`viewer/panoview.js`](viewer/panoview.js):
+  HDR packages, cube faces and ordinary JPEG panoramas, tours with hot spots ([how to](QUICKSTART.md#5-put-it-on-a-website)).
 - **Converter** – drag your `.hdr` / `.exr` panoramas into a window and get web packages (SDR base image + gain map,
   typically 10–20 MB for a 8000–10000 px panorama), a self-contained `view.html` for each and an overview page,
   and it puts a logo on the nadir.
