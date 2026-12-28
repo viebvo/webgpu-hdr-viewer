@@ -17,11 +17,32 @@ BUILD = os.path.join(ROOT, "build")
 RELEASE = os.path.join(ROOT, "release")
 NAME = "HDRPano-Converter"
 MAC, WINDOWS = sys.platform == "darwin", sys.platform == "win32"
+# never packed: Pillow's ImageMath can be crashed by a crafted picture (CVE-2026-137940, no fixed Pillow release yet) and is not used here
+LEAVE_OUT = ("PIL.ImageMath", "PIL._imagingmath")
+EXCLUDE = [a for m in LEAVE_OUT for a in ("--exclude-module", m)]
 
 
 def run(cmd, **kw):
     print("+", " ".join(cmd), flush=True)
     return subprocess.run(cmd, **kw).returncode
+
+
+def check_left_out(program):
+    """Stop if one of the LEAVE_OUT modules got into the finished program after all."""
+    from PyInstaller.archive.readers import CArchiveReader
+    arc = CArchiveReader(program)
+    names = list(arc.toc)
+    for n in [n for n in names if n.lower().endswith(".pyz")]:
+        names += arc.open_embedded_archive(n).toc
+    if MAC:                                          # .app: the compiled modules are files next to the program
+        for _dir, _sub, files in os.walk(os.path.dirname(os.path.dirname(program))):
+            names += files
+    if not any(n.startswith("PIL.") for n in names):
+        sys.exit("cannot read the contents of " + program)
+    bad = [n for n in names if any(m.split(".")[-1].lower() in n.lower() for m in LEAVE_OUT)]
+    if bad:
+        sys.exit("must not be packed: " + ", ".join(bad))
+    print("not packed, as intended: " + ", ".join(LEAVE_OUT))
 
 
 def test(program):
@@ -56,7 +77,7 @@ def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", NAME, "--windowed",
            "--paths", ROOT, "--add-data", os.path.join(ROOT, "viewer.html") + os.pathsep + ".",
-           *icon_args("converter_icon"),
+           *icon_args("converter_icon"), *EXCLUDE,
            "--collect-all", "tkinterdnd2", "--collect-all", "OpenEXR", "--collect-all", "imagecodecs",
            "--distpath", os.path.join(BUILD, "dist"), "--workpath", os.path.join(BUILD, "work"), "--specpath", BUILD]
     if not MAC:
@@ -67,6 +88,7 @@ def main():
     dist = os.path.join(BUILD, "dist")
     app = os.path.join(dist, NAME + ".app")
     program = os.path.join(app, "Contents", "MacOS", NAME) if MAC else os.path.join(dist, NAME + (".exe" if WINDOWS else ""))
+    check_left_out(program)
     if not a.no_test:
         test(program)
 
@@ -101,12 +123,13 @@ def build_viewer(a):
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--name", name,
            "--paths", ROOT, "--paths", os.path.join(ROOT, "portable"),
            "--add-data", os.path.join(ROOT, "viewer.html") + os.pathsep + ".",
-           *icon_args("viewer_icon"),
+           *icon_args("viewer_icon"), *EXCLUDE,
            "--collect-all", "tkinterdnd2", "--collect-all", "OpenEXR", "--collect-all", "imagecodecs",
            "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "work"), "--specpath", work]
     if run(cmd + [os.path.join(ROOT, "portable", "viewer_app.py")]):
         sys.exit("PyInstaller failed (viewer)")
     program = os.path.join(work, "dist", name + ".exe")
+    check_left_out(program)
     if not a.no_test:
         log = os.path.join(tempfile.gettempdir(), f"{name}-selftest.log")
         if os.path.exists(log):
