@@ -6,6 +6,17 @@
   thumbnail browser.
 - **WebGPU HDR viewer** (`viewer.html`): shows panoramas, partial panoramas and flat pictures in true HDR in the browser.
 
+**New in v1.4.0**
+- **Fixed: panoramas stayed black or did not appear at all in Firefox.** All earlier versions are affected, also pages that are
+  already online. Firefox now shows them like any browser without HDR: a good picture in normal brightness.
+  **Please renew what you have online:** open your output folder in the new converter, choose *More → Rebuild overview page* (it puts the new
+  viewer into every `view.html`) and upload the folder again. If you use `viewer.html` or `viewer/panoview.js` on your own pages,
+  replace that file. The pictures themselves stay as they are, nothing has to be converted again.
+- **Panoramas can turn slowly at the start** until the visitor takes over: *Turn slowly at the start* in the converter (also for
+  several pictures at once; *Options* has a default for new ones).
+- Viewer: after a panorama was replaced on the server, browsers could mix its old pictures with the new settings (black stripes).
+  The viewer now always asks the server for the current files.
+
 **New in v1.3.0**
 - **The viewer also runs without WebGPU** (through WebGL 2, then without HDR), e.g. on phones that showed nothing so far.
 - Viewer: four buttons at the top left - zoom, full screen, and one that swaps the two ways of dragging (grab the picture /
@@ -19,11 +30,6 @@
   put the groups in order. Until you move something, everything stays as it was.
 - `upload.py` (optional SFTP helper): servers it does not know are refused before a password is sent. Run
   `python upload.py --trust-host` once, compare the fingerprint, confirm.
-
-**New in v1.2.1**
-- Merging brackets: series shot in **half-stop** steps (0.5 EV) are now merged correctly. v1.2.0 rounded every EXIF
-  bracket step to thirds of a stop, so a 0.5 EV series was taken as 1/3 EV (result too flat, dull windows) or as 2/3 EV
-  (result too hard). If you merged half-stop brackets with v1.2.0, merge them again.
 
 Older versions: [all releases](https://github.com/viebvo/webgpu-hdr-viewer/releases)
 

@@ -66,7 +66,9 @@
  *     // or, as with Pannellum: type: 'cubemap', cubeMap: [front, right, back, left, up, down]
  *     //                        type: 'equirectangular', panorama: 'pano.jpg'
  *     yaw: 0, pitch: 0, hfov: 90, minHfov: 30, maxHfov: 120,
- *     autoRotate: 0,                                     // deg/s, positive = to the left (as Pannellum)
+ *     autoRotate: 0,                                     // deg/s, positive = to the left (as Pannellum); not given = as the
+ *                                                        // pano.json says. It stops when the visitor takes over
+ *     autoRotateInactivityDelay: -1,                     // ms without input until it turns again (-1 = not again)
  *     scenes: { id: { src | type/cubeMap/panorama, title, yaw, pitch, hfov, hotSpots: [...] } },
  *     default: { firstScene: 'id', sceneFadeDuration: 800, ... }   // defaults for all scenes
  *   });
@@ -100,7 +102,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.3';
   const D2R = Math.PI / 180;
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const wrap180 = (d) => ((d + 180) % 360 + 360) % 360 - 180;
@@ -221,9 +223,12 @@
   }
 
   // ------------------------------------------------------------------ loading helpers
+  // always ask the server whether a file has changed (304 = no new download): after a picture has been replaced the browser would
+  // otherwise mix its old base.webp / gain.webp with the new pano.json
+  const FRESH = { cache: 'no-cache' };
   async function fetchBlob(url, onProgress) {
     if (url instanceof Blob) { if (onProgress) onProgress(url.size, url.size); return url; }
-    const r = await fetch(url);
+    const r = await fetch(url, FRESH);
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
     const total = +r.headers.get('content-length') || 0;
     if (!r.body || !onProgress) return r.blob();
@@ -395,7 +400,7 @@
       ok(at);
       if (HDR_EXT.test(at.pathname)) return rgbeSource(at.href, sc.title || nameOf(at.pathname));
       if (IMG_EXT.test(at.pathname)) return plainSource(at.href, sc.title || nameOf(at.pathname));
-      const r = await fetch(at.href);
+      const r = await fetch(at.href, FRESH);
       if (!r.ok) throw new Error(`${sc.src}: HTTP ${r.status}`);
       const m = await r.json(), base = dirOf(at.href);
       if (m.format === 'hdrpano-gainmap') {
@@ -726,10 +731,12 @@ void main() {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
     if (!adapter) return null;
     const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D } });
-    const ctx = canvas.getContext('webgpu');
-    if (!ctx) return null;
-    ctx.configure({ device, format: 'rgba16float', colorSpace: 'srgb', toneMapping: { mode: 'extended' }, alphaMode: 'opaque' });
-    const extended = ctx.getConfiguration?.()?.toneMapping?.mode === 'extended';
+    // A canvas that has once been given to WebGPU can never be used for WebGL. So everything that may fail is tried first, with
+    // a canvas of its own (Firefox 141+ has WebGPU, but no rgba16float canvas: configure() throws there)
+    const conf = { device, format: 'rgba16float', colorSpace: 'srgb', toneMapping: { mode: 'extended' }, alphaMode: 'opaque' };
+    const giveUp = (why) => { device.destroy(); throw new Error(why); };
+    device.pushErrorScope('validation');
+    try { const c = document.createElement('canvas').getContext('webgpu'); c.configure(conf); c.getCurrentTexture(); c.unconfigure(); } catch (e) { giveUp(e.message); }
     const screenMQ = matchMedia('(dynamic-range: high)');
     const mk = (code, format, blend) => {
       const module = device.createShaderModule({ code });
@@ -739,6 +746,12 @@ void main() {
     const BLEND = { color: { srcFactor: 'constant', dstFactor: 'one-minus-constant' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } };
     const pipe2d = mk(WGSL(false), 'rgba16float', BLEND), pipeCube = mk(WGSL(true), 'rgba16float', BLEND);
     const mipPipe = mk(MIP_WGSL, 'rgba8unorm'), mipPipeF = mk(MIP_WGSL, 'rgba16float');
+    const bad = await device.popErrorScope();
+    if (bad) giveUp(bad.message);
+    const ctx = canvas.getContext('webgpu');
+    if (!ctx) { device.destroy(); return null; }
+    ctx.configure(conf);
+    const extended = ctx.getConfiguration?.()?.toneMapping?.mode === 'extended';
     let gainPipe = null, rgbePipe = null;
     const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
     const smpMip = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -904,7 +917,19 @@ void main() {
       maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE), maxCube: gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE),
       async upload(cube, get, gp) {
         const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, bt = gl.createTexture(), gt = gp ? gl.createTexture() : null;
-        const put = (t, i, b) => { gl.bindTexture(target, t); gl.texImage2D(cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, b); };
+        while (gl.getError() && !gl.isContextLost()) { /* old ones */ }
+        let pad = null;
+        const put = (t, i, b) => {
+          const send = (x) => { gl.bindTexture(target, t); gl.texImage2D(cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + i : target, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, x); return gl.getError(); };
+          if (!pad && !send(b)) return;
+          // Firefox forgets the cut when a cut-out ImageBitmap is uploaded (it sends the whole atlas, which is no cube face):
+          // draw the piece first and upload that
+          pad = pad || document.createElement('canvas');
+          if (pad.width !== b.width || pad.height !== b.height) { pad.width = b.width; pad.height = b.height; }
+          const g = pad.getContext('2d', { alpha: false }); g.drawImage(b, 0, 0, pad.width, pad.height);
+          const e = send(pad);
+          if (e) throw new Error(`The graphics system refused the picture (WebGL error ${e}, ${b.width} × ${b.height}).`);
+        };
         let w = 0, h = 0;
         for (let i = 0; i < (cube ? 6 : 1); i++) {
           const [b, g] = await get(i); w = b.width; h = b.height;
@@ -912,6 +937,7 @@ void main() {
           if (g) { if (gt) put(gt, i, g); g.close(); }
         }
         finish(bt, target, cube); if (gt) finish(gt, target, cube);
+        if (pad) pad.width = pad.height = 0;
         return { cube, bt, gt, w, h, linear: false };
       },
       uploadRGBE(img) {
@@ -1002,7 +1028,8 @@ void main() {
     let pair = null;                // two pictures: { a, b, linked, names }; linked = side by side, else A/B (cur = the shown one)
     const cache = new Map();        // scene key -> { tex, src }
     let dirty = false, anim = null, inertia = null, spin = null, keys = new Set(), lastInput = performance.now();
-    let autoSpeed = glob.autoRotate || 0, autoOn = !!autoSpeed, autoRamp = 0;
+    let autoSpeed = glob.autoRotate || 0, autoOn = !!autoSpeed, autoRamp = 0, autoDelay = glob.autoRotateInactivityDelay;
+    let autoOwn = isNum((config.default || {}).autoRotate) || isNum(config.autoRotate);      // the page decides, not the pano.json
     let orient = null;              // { offset, q } while the motion sensor steers
     const pointers = new Map();
     let pinch = 0, lastT = 0, peak = 1, hdrOn = true;
@@ -1180,7 +1207,13 @@ void main() {
         placeHotspots();
       } else if (gpu) gpu.draw([], canvas.width, canvas.height);
       syncPanel();
-      if (moving) redraw(); else lastT = 0;
+      if (moving) redraw(); else { lastT = 0; wakeLater(); }
+    }
+    let wake = 0;                   // nothing moves, nothing is drawn: a timer starts the auto rotation again
+    function wakeLater() {
+      clearTimeout(wake);
+      if (!autoOn && autoSpeed && autoDelay >= 0 && loaded && !destroyed && !isFlat())
+        wake = setTimeout(redraw, Math.max(250, autoDelay - (performance.now() - lastInput) + 30));
     }
     // per-frame motion: animation, inertia, right-button spin, keys, auto rotation, motion sensor. Returns: keep going
     function step(now, dt) {
@@ -1220,7 +1253,7 @@ void main() {
       }
       if (orient && orient.q && !isFlat()) { applyOrientation(); go = true; }
       const idle = !anim && !inertia && !spin && !keys.size && !pointers.size && !orient;
-      if (!autoOn && autoSpeed && glob.autoRotateInactivityDelay >= 0 && idle && loaded && now - lastInput > glob.autoRotateInactivityDelay) autoOn = true;
+      if (!autoOn && autoSpeed && autoDelay >= 0 && idle && loaded && now - lastInput > autoDelay) autoOn = true;
       if (autoOn && autoSpeed && idle && loaded && !isFlat()) {
         autoRamp = Math.min(1, autoRamp + dt / 1.5);
         V.yaw -= autoSpeed * dt * autoRamp * autoRamp;
@@ -1231,8 +1264,12 @@ void main() {
     }
     function userInput() {
       lastInput = performance.now(); anim = null;
-      if (autoOn) { autoOn = false; autoRamp = 0; }
+      autoStop();
     }
+    let touched = false;            // the visitor has taken over: no scene starts the auto rotation again (only autoRotateInactivityDelay does)
+    function autoStop() { touched = true; lastInput = performance.now(); autoOn = false; autoRamp = 0; }
+    // everything counts: picture, hot spots, buttons, panel (capture: also where the event is stopped on its way)
+    for (const t of ['pointerdown', 'click', 'wheel', 'input']) root.addEventListener(t, autoStop, { capture: true, passive: true });
 
     // ---------- hot spots
     let spots = [];
@@ -1415,7 +1452,12 @@ void main() {
       if (dropEl) dropEl.hidden = true;
       progress(null); panelForScene();
       const err = root.querySelector('.pv-err'); if (err) err.remove();
-      if (!loaded && autoSpeed) autoOn = true;       // auto rotation starts with the first picture (as Pannellum)
+      if (!autoOwn) {                                // the picture's own wish (pano.json); only all around, not next to another one
+        const m = s.meta || {}, a = !two && s.pic.kind !== 'flat' && s.pic.hspan > 6.28 && isNum(m.autoRotate) ? clamp(m.autoRotate, -30, 30) : 0;
+        if (!loaded || a !== autoSpeed) { autoSpeed = a; autoOn = !!a && !touched; autoRamp = 0; }
+        autoDelay = isNum(m.autoRotateInactivityDelay) ? m.autoRotateInactivityDelay : glob.autoRotateInactivityDelay;
+      }
+      if (!loaded && autoSpeed && !touched) autoOn = true;       // auto rotation starts with the first picture (as Pannellum)
       loaded = true;
       redraw();
       emit('load', id);
@@ -1718,6 +1760,7 @@ void main() {
     const onKey = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('select,.pv-num')) return;
       const k = e.key.toLowerCase();
+      if (!/^(shift|tab|capslock|escape|f\d+)$/.test(k)) autoStop();
       if (k === 'h') { root.classList.toggle('pv-bare'); e.preventDefault(); return; }
       if (k === 'v' && glob.panel !== false) { if (!isFlat()) setShift(P.shift > 0 ? 0 : P.back); e.preventDefault(); return; }
       if ((k === 'b' || (k === ' ' && !e.target.closest?.('button,summary,a,.pv-hs'))) && pair) { toggleAB(); e.preventDefault(); return; }
@@ -1959,8 +2002,8 @@ void main() {
       getRenderer: () => (gpu ? { kind: gpu.kind, hdr: !!gpu.hdr } : null),
       getPanoInfo: () => (cur ? { kind: cur.src.kind, width: cur.tex.w, height: cur.tex.h, hdr: !!cur.src.hdr, title: cur.src.title, meta: cur.src.meta,
         picture: Q.kind, titles: pair ? [pair.a.src.title, pair.b.src.title] : [cur.src.title] } : null),
-      startAutoRotate(speed, pitch) { autoSpeed = isNum(speed) ? speed : autoSpeed || -2; if (isNum(pitch)) glob.autoRotatePitch = pitch; autoOn = true; redraw(); return api; },
-      stopAutoRotate() { autoOn = false; autoRamp = 0; return api; },
+      startAutoRotate(speed, pitch) { autoOwn = true; autoDelay = glob.autoRotateInactivityDelay; autoSpeed = isNum(speed) ? speed : autoSpeed || -2; if (isNum(pitch)) glob.autoRotatePitch = pitch; autoOn = true; redraw(); return api; },
+      stopAutoRotate() { autoOwn = true; autoDelay = -1; autoOn = false; autoRamp = 0; return api; },
       startOrientation, stopOrientation, isOrientationActive: () => !!orient, isOrientationSupported: () => hasSensor,
       toggleFullscreen, isLoaded: () => loaded,
       mouseEventToCoords(e) { const r = canvas.getBoundingClientRect(); return screenToDir(e.clientX - r.left, e.clientY - r.top); },
@@ -1997,7 +2040,7 @@ void main() {
 </script>
 <script type="module">
 // The page around the viewer core (viewer/panoview.js: WebGPU / WebGL, all picture types, panel, opening files ...).
-// Here: address (?src= &src2= &ref &yaw= &pitch= &fov= &zoom= &cx= &cy= &ev= &fit= &panel= &save=), loading screen, credit line,
+// Here: address (?src= &src2= &ref &yaw= &pitch= &fov= &zoom= &cx= &cy= &ev= &fit= &panel= &rotate= &save=), loading screen, credit line,
 // protection, "Save start view" for the converter's preview.
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement, q = new URLSearchParams(location.search);
@@ -2073,6 +2116,8 @@ const v = panoview.viewer('pano', {
   ...(E ? { data: E } : q.get('src') ? { src: q.get('src') } : {}),
   ...(q.get('src') && q.get('src2') ? { src2: q.get('src2') } : {}), compare: q.has('ref'), checkUrl,
   vfov: 90, minHfov: 1, maxHfov: 178, minVfov: 15, maxVfov: 120, minPitch: -88.8, maxPitch: 88.8, keepVfov: true,
+  // turning at the start: pano.json decides, &rotate=0 = never, &rotate=1 = always; never while a start view is being chosen (save=)
+  ...(q.has('save') || q.get('rotate') === '0' ? { autoRotate: 0 } : q.get('rotate') === '1' ? { autoRotate: -3 } : {}),
   panel, fit, evKeys: true, details: true, experimental: true, rememberShift: true, loading: false, openFiles: true, showOpen: !online,
   dropText: '<b>Drop a panorama here – or click “Open…”</b>'
     + '<span><span class="pv-ok">Works: .hdr · .jpg / .png / .webp · a package folder (pano.json, base.webp, gain.webp)</span><br>'

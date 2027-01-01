@@ -57,7 +57,7 @@
 <!-- PANOVIEW -->
 <script type="module">
 // The page around the viewer core (viewer/panoview.js: WebGPU / WebGL, all picture types, panel, opening files ...).
-// Here: address (?src= &src2= &ref &yaw= &pitch= &fov= &zoom= &cx= &cy= &ev= &fit= &panel= &save=), loading screen, credit line,
+// Here: address (?src= &src2= &ref &yaw= &pitch= &fov= &zoom= &cx= &cy= &ev= &fit= &panel= &rotate= &save=), loading screen, credit line,
 // protection, "Save start view" for the converter's preview.
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement, q = new URLSearchParams(location.search);
@@ -133,6 +133,8 @@ const v = panoview.viewer('pano', {
   ...(E ? { data: E } : q.get('src') ? { src: q.get('src') } : {}),
   ...(q.get('src') && q.get('src2') ? { src2: q.get('src2') } : {}), compare: q.has('ref'), checkUrl,
   vfov: 90, minHfov: 1, maxHfov: 178, minVfov: 15, maxVfov: 120, minPitch: -88.8, maxPitch: 88.8, keepVfov: true,
+  // turning at the start: pano.json decides, &rotate=0 = never, &rotate=1 = always; never while a start view is being chosen (save=)
+  ...(q.has('save') || q.get('rotate') === '0' ? { autoRotate: 0 } : q.get('rotate') === '1' ? { autoRotate: -3 } : {}),
   panel, fit, evKeys: true, details: true, experimental: true, rememberShift: true, loading: false, openFiles: true, showOpen: !online,
   dropText: '<b>Drop a panorama here – or click “Open…”</b>'
     + '<span><span class="pv-ok">Works: .hdr · .jpg / .png / .webp · a package folder (pano.json, base.webp, gain.webp)</span><br>'

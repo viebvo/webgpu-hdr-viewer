@@ -163,6 +163,12 @@ A snippet that the template leaves out comes from the built-in page. Command lin
 Converter: `convert.py image.hdr --projection cylindrical --hfov 216` (also `--vfov`). The viewer limits the camera to what the
 picture covers and shows black outside. The three view fields of the panel mean yaw / tilt / fov for sphere and cylinder and
 x / y / zoom (percent) for flat pictures; `?yaw=&pitch=&fov=` (flat: `?zoom=&cx=&cy=`) override the start view.
+
+**Turning at the start:** `"autoRotate": -3` in pano.json (deg/s, negative = to the right) lets a panorama turn slowly until the
+visitor takes over; `"autoRotateInactivityDelay": 6000` (ms) would start it again. In the converter: *Turn slowly at the start*
+(inspector, also for several pictures) and a default for new ones (Options > Defaults for new images). Only for pictures that go all the way round.
+A page that sets `autoRotate` itself wins; `?rotate=0` / `?rotate=1` switch it off / on in viewer.html.
+
 In the converter window the type is chosen per picture in the inspector on the right (and can be changed later without
 re-encoding: only pano.json changes).
 

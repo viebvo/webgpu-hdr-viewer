@@ -451,7 +451,8 @@ def restore_nadir_backup(pkg):
     for n in _PKG_FILES:
         if n != "pano.json" and os.path.exists(os.path.join(bdir, n)):
             shutil.copy2(os.path.join(bdir, n), os.path.join(pkg, n))
-    for k in ("title", "viewExposure", "view", "projection", "hfov", "vfov"):    # edits made since then survive
+    for k in ("title", "viewExposure", "view", "projection", "hfov", "vfov", "groups", "date",
+              "autoRotate", "autoRotateInactivityDelay"):    # edits made since then survive
         if k in cur:
             old[k] = cur[k]
         else:

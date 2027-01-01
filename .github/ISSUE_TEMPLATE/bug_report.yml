@@ -40,7 +40,7 @@ body:
     attributes:
       label: Version
       description: The release you downloaded, or "from source"
-      placeholder: v1.3.0
+      placeholder: v1.4.0
     validations:
       required: true
   - type: input

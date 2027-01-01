@@ -245,11 +245,23 @@ def list_thumb(pkg, width):
     return canvas
 
 
-def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=KEEP, title=KEEP, date=KEEP):
+TURN = dict(autoRotate=-3)                  # deg/s, negative = to the right; until the visitor takes over
+
+
+def can_turn(m):
+    """All around the horizon: only such pictures can turn."""
+    return m.get("projection", "spherical") != "flat" and (m.get("hfov") or 360) >= 359.99
+
+
+def turns(m):
+    return bool(m.get("autoRotate")) and can_turn(m)
+
+
+def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=KEEP, title=KEEP, date=KEEP, turn=KEEP):
     """Change a converted package (pano.json only, no re-encoding): picture type, start exposure, start view, groups, title, date.
     Everything not given stays as it is. `view` = dict with any of yaw / pitch / fov (degrees; flat pictures ignore it),
     `groups` = the new list of groups. A stored start view is dropped when the type changes (its numbers would mean
-    something else). Returns True if a start view was dropped."""
+    something else). `turn` = the panorama turns slowly until the visitor takes over. Returns True if a start view was dropped."""
     m = read_meta(pkg)
     dropped = False
     if proj is not KEEP:
@@ -289,6 +301,12 @@ def apply_meta(pkg, proj=KEEP, hfov=KEEP, vfov=KEEP, ev=KEEP, view=None, groups=
             m["date"] = str(date).strip()
         else:
             m.pop("date", None)
+    if turn is not KEEP:
+        if not turn:
+            for k in ("autoRotate", "autoRotateInactivityDelay"):
+                m.pop(k, None)
+        elif can_turn(m) and not m.get("autoRotate"):       # a speed somebody wrote into the file stays
+            m.update(TURN)
     with open(os.path.join(pkg, "pano.json"), "w", encoding="utf-8") as f:
         json.dump(m, f, indent=2, ensure_ascii=False)
     if os.path.exists(os.path.join(pkg, "view.html")):
@@ -314,7 +332,7 @@ def describe(pkg, seconds=None):
     quality = (f"error {st.get('errMeanStops', 0):.3f}/{st.get('errP99Stops', 0):.3f} stops" if m.get("gain")
                else "LDR (no gain map)")
     s = (f"{m['width']}x{m['height']} · {type_label(m)} · {mb:.1f} MB · {quality}"
-         f" · start EV {'auto' if ev is None else f'{ev:g}'}{view}")
+         f" · start EV {'auto' if ev is None else f'{ev:g}'}{view}{' · turns' if turns(m) else ''}")
     return s + (f" · {seconds:.0f} s" if seconds is not None else "")
 
 
@@ -1006,6 +1024,8 @@ class DefaultsDialog(tk.Toplevel):
             row=2, column=0, columnspan=3, sticky="w", pady=5)
         ttk.Checkbutton(f, text="Store full 360° panoramas as a cube map (about 25 % smaller, also fits phones)",
                         variable=app.v_cube).grid(row=99, column=0, columnspan=3, sticky="w", pady=5)
+        ttk.Checkbutton(f, text="New panoramas turn slowly at the start (until the visitor takes over)",
+                        variable=app.v_turn_new).grid(row=100, column=0, columnspan=3, sticky="w", pady=5)
         wk = ttk.Frame(f)
         wk.grid(row=2, column=2, sticky="e")
         ttk.Label(wk, text="Parallel conversions").pack(side="left")
@@ -1613,6 +1633,7 @@ class App:
         self.v_width = tk.StringVar(value="8192")
         self.v_ref = tk.BooleanVar(value=False)
         self.v_cube = tk.BooleanVar(value=True)
+        self.v_turn_new = tk.BooleanVar(value=False)    # new pictures: turn slowly at the start
         self.v_merge_add = tk.BooleanVar(value=True)     # Merge brackets: put the result into the list (convert it)
         self.colw = {}                                  # column widths dragged by the user (at 100 % zoom)
         self.v_nadir = tk.StringVar(value="")
@@ -1861,6 +1882,10 @@ class App:
             self.e_view.append(e)
         self.l_viewhint = ttk.Label(sv, text="", style="Hint.TLabel", wraplength=int(310 * self.sc), justify="left")
         self.l_viewhint.grid(row=1, column=0, columnspan=9, sticky="w", pady=(4, 0))
+        self.v_turn = tk.StringVar(value="0")                # "1" / "0", "" = different in the selection
+        self.c_turn = ttk.Checkbutton(sv, text="Turn slowly at the start", variable=self.v_turn, onvalue="1", offvalue="0",
+                                      command=lambda: self.c_turn.state(["!alternate"]))
+        self.c_turn.grid(row=2, column=0, columnspan=9, sticky="w", pady=(6, 0))
 
         gf = ttk.LabelFrame(self.body, text="Groups (overview page)", padding=8)
         gf.pack(fill="x", pady=(8, 0))
@@ -2020,6 +2045,7 @@ class App:
             self.v_ev.set(s.get("ev", "0")); self.v_width.set(s.get("width", "8192"))
             self.v_ref.set(bool(s.get("reference", False)))
             self.v_cube.set(bool(s.get("cube", True)))
+            self.v_turn_new.set(bool(s.get("turn", False)))
             self.v_merge_add.set(bool(s.get("merge_add", True)))
             self.colw = {k: int(v) for k, v in (s.get("colw") or {}).items() if k in {c[0] for c in COLS}}
             self.v_nadir.set(s.get("nadir", "") or "")
@@ -2045,6 +2071,7 @@ class App:
         try:
             with open(SETTINGS, "w", encoding="utf-8") as f:
                 json.dump(dict(ev=self.v_ev.get(), width=self.v_width.get(), reference=self.v_ref.get(), cube=self.v_cube.get(),
+                               turn=self.v_turn_new.get(),
                                nadir=self.v_nadir.get().strip(), nadir_level=self.v_nadir_level.get().strip(),
                                nadir_size=self.v_nadir_size.get().strip(), nadir_rotation=self.v_nadir_rot.get().strip(),
                                workers=self.v_workers.get().strip(), template=self._template_for_settings(),
@@ -2623,7 +2650,7 @@ class App:
             except Exception:  # noqa: BLE001
                 size = None
             job = dict(src=p, out=out, ev=ev, width=width, ref=self.v_ref.get(), frame=None, pkg=None, size=size,
-                       layout="cube" if self.v_cube.get() else "equirect",
+                       layout="cube" if self.v_cube.get() else "equirect", turn=self.v_turn_new.get(),
                        state="queued", proj="spherical", hfov=None, vfov=None, details="",
                        nadir=nadir, nadir_level=nadir_level, nadir_size=nadir_size, nadir_rotation=nadir_rot)
             if size and not is_2to1(*size):                 # not a plain 2:1 sphere: the user says what it is
@@ -2677,7 +2704,7 @@ class App:
     def _on_select(self, _e=None):
         sel = self._selected_all()
         busy = False
-        self._n_pkg = self._n_view = 0
+        self._n_pkg = self._n_view = self._n_turn = 0
         if not sel:
             self.body.pack_forget()
             self.l_title.config(text="Nothing selected")
@@ -2741,6 +2768,11 @@ class App:
             self.l_evhint.config(text="0 = as shot · empty = automatic")
         views = [vv for vv in (view_values(m) for m in metas) if vv is not None]
         self._n_view = len(views)
+        turn = {turns(m) for m in metas if can_turn(m)}
+        self._n_turn = len(turn)
+        mixed_turn = len(turn) > 1
+        self.v_turn.set("" if mixed_turn else str(int(turn.pop())) if turn else "0")
+        self.c_turn.state(["alternate" if mixed_turn else "!alternate"])                # a filled box: different in the selection
         for k, var in enumerate((self.v_yaw, self.v_tilt, self.v_fov)):
             vals = {fmt_deg(v[k]) for v in views}
             var.set(vals.pop() if len(vals) == 1 else "")
@@ -2772,7 +2804,7 @@ class App:
             self.l_viewhint.config(text="Yaw: 0 = middle of the picture, positive = to the right. FOV 15–120°.")
         self._base = dict(proj=self.v_proj.get(), h=self.v_h.get().strip(), v=self.v_v.get().strip(),
                           ev=self.v_sel_ev.get().strip(), yaw=self.v_yaw.get().strip(), tilt=self.v_tilt.get().strip(),
-                          fov=self.v_fov.get().strip(),
+                          fov=self.v_fov.get().strip(), turn=self.v_turn.get(),
                           title=self.v_title.get().strip(), date=self.v_date.get().strip())
 
     def _enable(self, edit, has_pkg, single):
@@ -2782,6 +2814,7 @@ class App:
             e.config(state="normal" if edit else "disabled")
         for e in self.e_view:
             e.config(state="normal" if edit and self._n_view else "disabled")
+        self.c_turn.state(["!disabled" if edit and self._n_turn else "disabled"])      # (config(state=) would clear "different")
         self._groups_on = bool(edit and self._n_pkg)
         self.e_newgroup.config(state="normal" if self._groups_on else "disabled")
         self.b_newgroup.config(state="normal" if self._groups_on else "disabled")
@@ -2876,7 +2909,9 @@ class App:
         groups_dirty = gop is not None
         title_dirty = self.v_title.get().strip() != b.get("title")
         date_dirty = self.v_date.get().strip() != b.get("date")
+        turn_dirty = self.v_turn.get() in ("0", "1") and self.v_turn.get() != b.get("turn")
         chg = dict(type=type_dirty, ev=ev_dirty, view=view, gop=gop if groups_dirty else None,
+                   turn=self.v_turn.get() == "1" if turn_dirty else KEEP,
                    title=self.v_title.get().strip() if title_dirty else KEEP, date=self.v_date.get().strip() if date_dirty else KEEP)
         todo, meta_jobs = [], []
         for iid, job in self._selected_all():                   # validate everything first: all or nothing
@@ -2899,7 +2934,7 @@ class App:
             job.update(proj=proj, hfov=h, vfov=v, ev=ev)
             self.tree.set(iid, "type", type_label(dict(projection=proj, hfov=h, vfov=v)))
             self._enqueue(iid)
-        if meta_jobs and not (type_dirty or ev_dirty or view or groups_dirty or title_dirty or date_dirty):
+        if meta_jobs and not (type_dirty or ev_dirty or view or groups_dirty or title_dirty or date_dirty or turn_dirty):
             self.status.config(text="Nothing changed - edit a field first.")
             meta_jobs = []
         if meta_jobs:
@@ -2930,6 +2965,8 @@ class App:
                     kw["title"] = expand_title(chg["title"], os.path.basename(job["pkg"]))
                 if chg["date"] is not KEEP:
                     kw["date"] = chg["date"]
+                if chg["turn"] is not KEEP:
+                    kw["turn"] = chg["turn"]
                 dropped = apply_meta(job["pkg"], **kw)
                 m = read_meta(job["pkg"])
                 vv = view_values(m)
@@ -2942,6 +2979,8 @@ class App:
                     what.append("groups: " + (", ".join(groups_of(m)) or "none"))
                 if chg["title"] is not KEEP:
                     what.append(f"title: {m.get('title')}")
+                if chg["turn"] is not KEEP:
+                    what.append("turns slowly at the start" if turns(m) else "does not turn")
                 if chg["date"] is not KEEP:
                     what.append(f"date: {m.get('date') or 'none'}")
                 self.events.put(("log", iid, f"{os.path.basename(job['pkg'])}: " + ", ".join(what)
@@ -3194,6 +3233,8 @@ class App:
                     pkg = convert.convert(job["src"], job["out"], view_ev=job["ev"], frame=job.get("frame"),
                                           projection=job.get("proj", "spherical"), hfov=job.get("hfov"), vfov=job.get("vfov"),
                                           layout=job.get("layout", "cube"), **common)
+                    if job.get("turn"):
+                        apply_meta(pkg, turn=True)
                 job["pkg"] = pkg
                 details = describe(pkg, time.time() - t0)
                 try:
@@ -3416,6 +3457,15 @@ def selftest(files):
         mm = read_meta(flat_pkg)
         check(mm["title"] == "Cement Works, Kaltenleutgeben (ID: 4093)" and mm["date"] == "May 2012" and mm["projection"] == "cylindrical",
               "apply_meta changes title and date only")
+        apply_meta(flat_pkg, turn=True)
+        check(not turns(read_meta(flat_pkg)) and "autoRotate" not in read_meta(flat_pkg), "turning: not for a partial panorama")
+        tm0 = read_meta(pkg)
+        apply_meta(pkg, turn=True)
+        tm1 = read_meta(pkg)
+        apply_meta(pkg, title=tm1["title"])
+        check(turns(tm1) and tm1["autoRotate"] == -3 and turns(read_meta(pkg)) and "turns" in describe(pkg), "turning: saved in pano.json, other changes keep it")
+        apply_meta(pkg, turn=False)
+        check(read_meta(pkg) == tm0, "turning: switched off again, nothing left behind")
         apply_meta(flat_pkg, title="  ", date="")
         mm = read_meta(flat_pkg)
         check(mm["title"] == os.path.basename(flat_pkg) and "date" not in mm, "empty title = folder name, empty date removes it")

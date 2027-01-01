@@ -55,7 +55,7 @@ macOS Finder: `chmod +x start-converter.*` once, then double-click `start-conver
    `pano.json`, `base.webp`, `gain.webp` and a self-contained `view.html`. Output folder: *Save to* (default `HDRPano-output`
    next to the converter), the folder also gets an `index.html` overview.
 2. Select a row (double-click = **Preview/Edit**: viewer in your browser, you can *Save start view* there): title and date (`{nr}` = number
-   in the folder name), type of picture (sphere / cylinder / flat), start exposure, start view (Yaw / Tilt / FOV), **Groups**, then **Apply changes**. Several rows can be selected -
+   in the folder name), type of picture (sphere / cylinder / flat), start exposure, start view (Yaw / Tilt / FOV, *Turn slowly at the start*), **Groups**, then **Apply changes**. Several rows can be selected -
    apply (only the fields you edited), delete and nadir patch work on all of them; the list shows a thumbnail, title, type, Yaw / Tilt / FOV, Group and date; click a heading to sort, type in the small field under it to search live. Drag rows (or Alt + Up / Down) to change the order on the overview page.
 3. **Merge brackets...** turns a series of exposures (JPG/TIFF/PNG, no EXIF needed) into one `.hdr`. Tick *Batch* to merge
    many series at once: files named `<name>_1.tif`, `<name>_2.tif` ... (PTGui style) form one series each and give
@@ -119,6 +119,7 @@ It never overwrites an existing package on the server.
 | Symptom | Fix |
 |---|---|
 | Viewer shows SDR only | HDR is off in the OS / display, or not Chrome / Edge / Brave. Open `hdrtest.html`. |
+| Black or no picture in Firefox | The page was made with v1.3.0 or older. Open the output folder in the current converter, choose *More → Rebuild overview page* (renews every `view.html`) and upload again. |
 | Picture, but never HDR ("WebGL 2" in the info line) | Page is not on https (or `localhost`), or the GPU / driver lacks WebGPU. `view.html` from the file explorer works. |
 | The phone does not turn the picture | Tap the phone symbol (top left) and allow the motion sensor; needs https. |
 | `ModuleNotFoundError` | You are not using the venv: `source .venv/bin/activate` or run `.venv/bin/python ...`. |
